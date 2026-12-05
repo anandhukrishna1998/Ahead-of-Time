@@ -89,3 +89,10 @@
 .sw-big-legend span::before { content: ""; display: inline-block; width: 16px; height: 3px; margin-right: 6px; vertical-align: middle; background: var(--ink); }
 .sw-big-legend .med::before { background: var(--purple); } .sw-big-legend .band::before { height: 9px; background: var(--purple); opacity: .35; }
 .sw-big-legend .thr::before { height: 0; border-top: 2px dashed var(--amber); background: none; }
+.sw-big-ranges { display: flex; flex-wrap: wrap; gap: 8px 22px; padding: 4px 20px 2px; }
+.sw-seg { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.sw-seg span { margin-right: 4px; }
+.sw-seg button { min-height: 26px; padding: 2px 10px; font-size: 12px; border: 1px solid var(--edge); border-radius: 4px; background: transparent; color: var(--muted); }
+.sw-seg button:hover { color: var(--ink); border-color: var(--strong-edge); }
+.sw-seg button[aria-pressed="true"] { color: #181814; background: var(--accent); border-color: var(--accent); font-weight: 650; }
+.sw-big-chart .h24 { stroke: var(--strong-edge); stroke-dasharray: 2 4; }

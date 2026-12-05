@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from sentinel.surge.dashboard import DashboardSurge, ReadOnlyStream
-from sentinel.surge.data import CONTEXT_H, DEFAULT_START, HORIZON_H, HOUR, SERIES, SLICE, next_alert
+from sentinel.surge.data import CONTEXT_H, DEFAULT_START, FORECAST_H, HOUR, SERIES, SLICE, next_alert
 
 
 class ObservationDB:
@@ -25,7 +25,7 @@ class ObservationDB:
 
 
 def quantiles(history):
-    return [[[2, 7, 9] for _ in range(HORIZON_H)] for _ in SERIES], 23.4
+    return [[[2, 7, 9] for _ in range(FORECAST_H)] for _ in SERIES], 23.4
 
 
 class SurgeDashboardTest(unittest.TestCase):
@@ -62,7 +62,7 @@ class SurgeDashboardTest(unittest.TestCase):
         for _ in range(3):
             stream._step()
         old = stream.latest()
-        with patch.object(stream, "predictor", return_value=([[[3, 2, 1]] * HORIZON_H] * 4, 0)):
+        with patch.object(stream, "predictor", return_value=([[[3, 2, 1]] * FORECAST_H] * 4, 0)):
             with self.assertRaisesRegex(ValueError, "Invalid surge forecast"):
                 stream._step()
         self.assertEqual((stream.clock, stream.replayed), (DEFAULT_START + 3 * SLICE, 3))

@@ -225,23 +225,34 @@
   big.innerHTML = `
     <div class="sw-big-head"><div><h2 id="sw-big-title"></h2><p id="sw-big-sub"></p></div>
       <button type="button" class="icon-button" id="sw-big-close" aria-label="Close chart">✕</button></div>
+    <div class="sw-big-ranges">
+      <div class="sw-seg" role="group" aria-label="History"><span>History</span>
+        <button type="button" data-past="24">24 h</button><button type="button" data-past="72">3 days</button><button type="button" data-past="168">7 days</button></div>
+      <div class="sw-seg" role="group" aria-label="Forecast"><span>Forecast</span>
+        <button type="button" data-ahead="6">6 h</button><button type="button" data-ahead="12">12 h</button><button type="button" data-ahead="24">24 h</button><button type="button" data-ahead="48">48 h</button></div>
+    </div>
     <div id="sw-big-readout" class="sw-big-readout" aria-live="polite"></div>
     <div id="sw-big-chart" class="sw-big-chart" tabindex="0" aria-label="Hourly sessions chart. Use the left and right arrow keys to move between hours."></div>
     <div class="sw-big-legend"><span class="obs">Observed</span><span class="med">Forecast median (q50)</span><span class="band">Range q10–q90</span><span class="thr">Surge threshold</span></div>`;
   document.body.append(big);
   let bigSeries = "", bigIdx = null, bigTime = null;  // the cursor sticks to an hour, not a position
+  let bigPast = 24, bigAhead = 24;
   const BW = 960, BH = 380, M = {l: 46, r: 18, t: 18, b: 34};
 
-  function points(s) {
-    const past = s.past.map(p => ({t: p[0], v: p[1]}));
-    const fc = s.forecast.map(f => ({t: f[0], q10: f[1], q50: f[2], q90: f[3], fc: true}));
-    return {all: past.concat(fc), off: past.length};
+  function points() {  // the selected history and forecast window of the open series
+    const s = latest.detail?.[bigSeries] || latest.series[bigSeries];
+    const past = s.past.slice(-bigPast).map(p => ({t: p[0], v: p[1]}));
+    const fc = s.forecast.slice(0, bigAhead).map((f, i) => ({t: f[0], q10: f[1], q50: f[2], q90: f[3], fc: true, ahead: i + 1}));
+    return {all: past.concat(fc), off: past.length, threshold: s.threshold};
   }
 
   function drawBig() {
     if (!latest || !latest.series[bigSeries]) return;
-    const s = latest.series[bigSeries], o = latest.outlook.series[bigSeries];
-    const {all, off} = points(s), n = all.length;
+    const o = latest.outlook.series[bigSeries];
+    const {all, off, threshold} = points(), n = all.length, s = {threshold};
+    big.querySelectorAll("[data-past]").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.past === bigPast)));
+    big.querySelectorAll("[data-ahead]").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.ahead === bigAhead)));
+    const every = n <= 60 ? 6 : n <= 120 ? 12 : 24;
     const top = Math.max(s.threshold, ...all.map(p => p.fc ? p.q90 : p.v ?? 0)) * 1.1 || 1;
     const step = Math.pow(10, Math.floor(Math.log10(top / 4)));
     const tick = [1, 2, 2.5, 5, 10].map(k => k * step).find(k => top / k <= 5) || step * 10;
@@ -256,7 +267,7 @@
     }
     all.forEach((p, i) => {
       const d = new Date(p.t), h = d.getUTCHours();
-      if (h % 6) return;
+      if (h % every) return;
       const label = h === 0 ? d.toLocaleDateString("en-GB", {weekday: "short", day: "2-digit", timeZone: "UTC"}) : hhmm(p.t);
       grid += `<line x1="${x(i)}" x2="${x(i)}" y1="${BH - M.b}" y2="${BH - M.b + 5}" class="g"/><text x="${x(i)}" y="${BH - M.b + 19}" text-anchor="middle">${label}</text>`;
     });
@@ -271,16 +282,18 @@
     $("sw-big-chart").innerHTML = `<svg viewBox="0 0 ${BW} ${BH}" aria-hidden="true">${grid}
       <rect x="${x(off)}" y="${M.t}" width="${BW - M.r - x(off)}" height="${BH - M.t - M.b}" class="fz"/>
       <text x="${x(off) + 6}" y="${M.t + 12}" class="lbl">Forecast →</text>
+      ${fc.length > 24 ? `<line x1="${x(off + 24)}" x2="${x(off + 24)}" y1="${M.t}" y2="${BH - M.b}" class="h24"/><text x="${x(off + 24) + 5}" y="${BH - M.b - 6}" class="lbl">25–48 h</text>` : ""}
       <polygon points="${band}" class="band"/><polyline points="${med}" class="med"/><path d="${obs}" class="obs"/>
       <line x1="${M.l}" x2="${BW - M.r}" y1="${y(s.threshold)}" y2="${y(s.threshold)}" class="thr"/>
       <text x="${BW - M.r - 4}" y="${y(s.threshold) - 6}" text-anchor="end" class="thr-l">threshold ${esc(s.threshold)}</text>
       <line x1="${x(bigIdx)}" x2="${x(bigIdx)}" y1="${M.t}" y2="${BH - M.b}" class="cur"/>${dots}</svg>`;
     const state = o.surge_expected ? "surge" : o.surge_possible ? "possible" : "normal";
     $("sw-big-title").innerHTML = `${esc(LABEL[bigSeries] || bigSeries)} <span class="sw-badge ${state}">${STATE[state]}</span>`;
-    $("sw-big-sub").textContent = `Sessions per hour · last ${off} h observed, next ${fc.length} h forecast by Timestral · peak ${o.peak_hour} UTC`;
+    const span = h => h % 24 ? `${h} h` : h === 24 ? "24 h" : `${h / 24} days`;
+    $("sw-big-sub").textContent = `Sessions per hour · last ${span(off)} observed, next ${fc.length} h forecast by Timestral · alerts use the next 24 h`;
     const when2 = `${when(h.t)} UTC`;
     $("sw-big-readout").innerHTML = h.fc
-      ? `<b>${when2}</b> · forecast <span>q10 <b>${h.q10}</b></span><span>q50 <b>${h.q50}</b></span><span>q90 <b>${h.q90}</b></span>
+      ? `<b>${when2}</b> · ${h.ahead} h ahead · forecast <span>q10 <b>${h.q10}</b></span><span>q50 <b>${h.q50}</b></span><span>q90 <b>${h.q90}</b></span>
          <em class="${h.q50 > s.threshold ? "surge" : h.q90 > s.threshold ? "possible" : ""}">${h.q50 > s.threshold ? "surge expected" : h.q90 > s.threshold ? "surge possible" : "below threshold"}</em>`
       : `<b>${when2}</b> · observed <b>${h.v ?? "—"}</b> sessions <em class="${h.v > s.threshold ? "surge" : ""}">${h.v > s.threshold ? "above threshold" : "below threshold"}</em>`;
   }
@@ -288,22 +301,28 @@
   function openBig(id) { bigSeries = id; bigTime = null; drawBig(); if (!big.open) big.showModal(); $("sw-big-chart").focus(); }
   $("sw-cards").addEventListener("click", e => { const b = e.target.closest("[data-expand]"); if (b) openBig(b.dataset.expand); });
   $("sw-big-close").addEventListener("click", () => big.close());
+  big.addEventListener("click", e => {
+    const b = e.target.closest("[data-past], [data-ahead]");
+    if (!b) return;
+    if (b.dataset.past) bigPast = +b.dataset.past; else bigAhead = +b.dataset.ahead;
+    drawBig();
+  });
   big.addEventListener("click", e => { if (e.target === big) big.close(); });
   $("sw-big-chart").addEventListener("mousemove", e => {
     const svg = $("sw-big-chart").querySelector("svg");
     if (!svg || !latest) return;
-    const r = svg.getBoundingClientRect(), n = points(latest.series[bigSeries]).all.length;
+    const r = svg.getBoundingClientRect(), n = points().all.length;
     const vx = (e.clientX - r.left) * BW / r.width;
     const i = Math.round((vx - M.l) / (BW - M.l - M.r) * (n - 1));
     const next = Math.max(0, Math.min(n - 1, i));
-    if (next !== bigIdx) { bigTime = points(latest.series[bigSeries]).all[next].t; drawBig(); }
+    if (next !== bigIdx) { bigTime = points().all[next].t; drawBig(); }
   });
   $("sw-big-chart").addEventListener("keydown", e => {
     if (!latest || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
     e.preventDefault();
-    const n = points(latest.series[bigSeries]).all.length;
+    const n = points().all.length;
     const next = e.key === "Home" ? 0 : e.key === "End" ? n - 1 : Math.max(0, Math.min(n - 1, bigIdx + (e.key === "ArrowLeft" ? -1 : 1)));
-    bigTime = points(latest.series[bigSeries]).all[next].t;
+    bigTime = points().all[next].t;
     drawBig();
   });
 

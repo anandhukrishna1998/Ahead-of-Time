@@ -6,7 +6,7 @@ dashboard: the Surge Forecast page (summary) and the Agent Map (agents + events)
 import threading
 
 from .agents import Bus, SurgeAgents
-from .data import DEFAULT_START, REPLAY_END, Stream
+from .data import DEFAULT_START, FORECAST_H, REPLAY_END, Stream
 
 MAX_QUEUE = 3
 MAX_QUESTION = 1000
@@ -59,6 +59,8 @@ class SurgeService:
                 "source": "AgentLogs historical session replay", "seconds_per_hour": self.stream.seconds_per_hour,
                 "capabilities": {"chat": True, "decisions": True},
                 "outlook": self.stream.outlook(forecast=latest), "series": chart["series"], "events": events,
+                # the expanded chart: the last 7 days observed and the full 48 h forecast
+                "detail": self.stream.chart(hours_back=168, forecast=latest, horizon=FORECAST_H)["series"],
                 "prescriptions": [{k: p[k] for k in ("id", "series", "action", "peak_hour", "peak_q50", "peak_q90",
                                                      "status")} for p in snap["prescriptions"][:12]]}
 

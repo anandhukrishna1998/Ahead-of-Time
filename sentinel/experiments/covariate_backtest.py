@@ -4,6 +4,7 @@
     python -m sentinel.experiments.covariate_backtest agentlogs  # real AgentLogs, hourly
     python -m sentinel.experiments.covariate_backtest targets    # which AgentLogs signal is forecastable
     python -m sentinel.experiments.covariate_backtest series     # sessions, scored per series (Surge)
+    python -m sentinel.experiments.covariate_backtest series48   # the same with a 48 h horizon
 
 Twin: every minute from 09:30 to 11:50 on the development day (choose covariates) and the holdout day
 (report). Features are rebuilt at each cutoff with sentinel/sql/features_1m.sql, so only data ingested
@@ -287,6 +288,8 @@ def main():
         results, meta = run_target_sweep(db)
     elif which == "series":
         results, meta = run_series(db)
+    elif which == "series48":
+        results, meta = run_series(db, horizon=48)
     else:
         results, meta = run_agentlogs(db)
     (OUT / f"covariates_{which}.json").write_text(json.dumps({"meta": meta, "results": results}, indent=1,
@@ -346,23 +349,27 @@ def run_target_sweep(db):
 
 # ----------------------------------------------------------------------------- Sessions, per series (Surge)
 
-def run_series(db, target="sessions"):
+def run_series(db, target="sessions", horizon=HORIZON_H):
     """The Surge target scored separately for each series: error vs the best naive baseline, and how well
     q90 (surge possible) and q50 (surge expected) warn of hours above the train p95 threshold."""
     df = db.query_df("SELECT * FROM agentlogs.forecast_input ORDER BY series_id, ts")
     df["ts"] = pd.to_datetime(df.ts, utc=True)
     hold = df[df.split == "holdout"].ts
-    origins = pd.date_range(hold.min(), hold.max() - pd.Timedelta(hours=HORIZON_H), freq=f"{STRIDE_H}h")
+    origins = pd.date_range(hold.min(), hold.max() - pd.Timedelta(hours=horizon), freq=f"{STRIDE_H}h")
+    leads = [("1-6h", slice(0, 6)), ("7-24h", slice(6, 24))] + ([("25-48h", slice(24, 48))] if horizon > 24 else [])
     results = []
     for s in sorted(df.series_id.unique()):
         w = df[df.series_id == s].set_index("ts").asfreq("h")[target]
         hist = np.stack([w.loc[o - pd.Timedelta(hours=CONTEXT_H): o - pd.Timedelta(hours=1)].values
                          for o in origins]).astype(float)
-        actual = np.stack([w.loc[o: o + pd.Timedelta(hours=HORIZON_H - 1)].values for o in origins]).astype(float)
-        q = forecast(hist, HORIZON_H, chunk=16)
+        actual = np.stack([w.loc[o: o + pd.Timedelta(hours=horizon - 1)].values for o in origins]).astype(float)
+        q = forecast(hist, horizon, chunk=16)
         base = {"seasonal_naive_24h": np.repeat(hist[:, -24:, None], 3, -1),
                 "same_hour_last_week": np.repeat(hist[:, -168:-144, None], 3, -1),
-                "last_week_mean": np.repeat(np.nanmean(hist[:, -168:], 1)[:, None, None], HORIZON_H, 1).repeat(3, -1)}
+                "last_week_mean": np.repeat(np.nanmean(hist[:, -168:], 1)[:, None, None], horizon, 1).repeat(3, -1)}
+        if horizon > 24:  # a daily pattern repeats to fill the horizon
+            base = {k: np.concatenate([v] * (horizon // 24), 1)[:, :horizon] if v.shape[1] == 24 else v
+                    for k, v in base.items()}
         scores = {k: summary(actual, v) for k, v in base.items()}
         best = min(scores, key=lambda k: scores[k]["wql"])
         tq = summary(actual, q)
@@ -374,14 +381,19 @@ def run_series(db, target="sessions"):
                "mae_q50_pct_of_mean": round(100 * tq["mae_q50"] / max(float(np.nanmean(actual)), 1e-9), 1),
                "coverage_80": tq["coverage_80"]}
         for name, alarm in (("q90", q[..., 2] > thr), ("q50", q[..., 1] > thr), ("baseline", base[best][..., 1] > thr)):
-            for lead, sl in (("1-6h", slice(0, 6)), ("7-24h", slice(6, 24))):
+            for lead, sl in leads:
                 a, e = alarm[:, sl], spike[:, sl]
                 tp = int((a & e).sum())
                 res[f"{name}_{lead}_precision"] = round(tp / max(int(a.sum()), 1), 2)
                 res[f"{name}_{lead}_recall"] = round(tp / max(int(e.sum()), 1), 2)
+        for lead, sl in leads:  # forecast error by lead time
+            ok = ~np.isnan(actual[:, sl])
+            res[f"mae_q50_{lead}_pct"] = round(100 * float(np.mean(np.abs(actual[:, sl][ok] - q[:, sl, 1][ok])))
+                                              / max(float(np.nanmean(actual)), 1e-9), 1)
+            res[f"coverage_80_{lead}"] = round(float(np.mean((actual[:, sl][ok] >= q[:, sl, 0][ok]) & (actual[:, sl][ok] <= q[:, sl, 2][ok]))), 3)
         results.append(res)
         print(f"  {s}: skill {res['skill_vs_baseline']}", flush=True)
-    return results, {"target": target, "origins": len(origins), "horizon_h": HORIZON_H, "context_h": CONTEXT_H,
+    return results, {"target": target, "origins": len(origins), "horizon_h": horizon, "context_h": CONTEXT_H,
                      "stride_h": STRIDE_H, "spike": "train p95"}
 
 
