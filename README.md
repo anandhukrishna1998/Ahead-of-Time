@@ -79,7 +79,7 @@ Run the normalization test with `python -m unittest tests.test_data`. After prep
 
 ## Mistral and Langfuse on AWS
 
-The services task reads five closed minutes from a published synthetic replay. LangChain sends the per-workload counts and coverage measurements to Mistral Large 4. The worker checks the structured finding against the cited workload and reads back the query and generation observations from Langfuse. Its output includes the model, token counts, evidence cutoff and trace link.
+The services task verifies its database login with `SELECT 1`. LangChain sends a fixed connection-test prompt to Mistral Large 4, then checks the structured response. The worker reads back the trace and generation observation from Langfuse. Its output includes the connection results, model, token counts and trace link.
 
 Place `MISTRAL_API_KEY`, `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` in the local `key.env` file. To configure AWS, run the following from the repository root with an authenticated AWS profile.
 
