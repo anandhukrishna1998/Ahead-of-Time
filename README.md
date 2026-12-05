@@ -20,10 +20,10 @@ The launcher needs the AWS CLI and the Session Manager plugin on PATH. It also a
 
 | Operator question | Data and forecast |
 | --- | --- |
-| Which agent is at elevated risk of attempting an unauthorized action in the next 10 minutes? | The security panel ranks pseudonymous agents from the October 13 synthetic replay. The estimate is the chance of at least one audit-verified, policy-denied tool call. It uses denials already visible at the cutoff and requires ten minutes of heartbeat coverage. A denial can result from a mistake or an intentional attempt. |
+| Which agent is at elevated risk of attempting an unauthorized action in the next 10 minutes? | The security panel estimates each agent's chance of at least one audit-verified, policy-denied tool call in the next ten replay minutes. It combines the agent's recent tool activity and denials, evidence from peers, and a Timestral forecast for the agent's workload. |
 | Which model family could experience a surge over the next 24 hours? | Timestral-28M reads 504 closed hourly session counts per series. The dashboard compares its median and upper forecast with the 95th percentile of training-period demand for each series. The underlying data is historical AgentLogs session activity. |
 
-The security model learns separate rates for agents with and without a recent denial from the October 12 development replay. Its held-out evaluation counts overlapping agent-minute windows. On the bundled October 13 replay it flagged 42 of 52 positive windows following a previous observed denial, and 0 of 60 positive windows ahead of a first observed denial. Another 70 elevated windows had no denial in the following ten minutes. The dashboard exposes these limits beside the ranking. The replay clock and historical inspection both enforce the event and ingestion cutoffs.
+The security model learns on the October 12 development replay. October 13 supplies a separate group of agents for evaluation. At each cutoff it uses only events that have already happened and arrived. It withholds an agent score if any of the preceding ten heartbeat minutes are missing. Each response from `/api/agent-risk` includes the full-precision Timestral inputs to the scorer, the agent's evidence and the held-out comparison with telemetry alone and the original recent-denial rule. A policy denial can result from a mistake or an intentional attempt. See the [security forecast data and evaluation](docs/AGENT_RISK.md).
 
 Watch **Agent coordination** for workers starting and handing verified results back to the coordinator. The analysts count actual source records. Verifiers independently check the counts and route batches containing denials or errors to human review. The workers cycle through the prepared bundle, so later passes revisit the same source records. Their assignments, tool calls, heartbeats and decisions carry current execution times.
 
@@ -41,6 +41,7 @@ To provision and update the live service on an existing Sentinel model stack, ru
 
 ```sh
 python -m infra.configure_live --profile PROFILE --region eu-west-3
+python -m infra.configure_risk_observability --profile PROFILE --region eu-west-3
 python -m infra.deploy_live --profile PROFILE --region eu-west-3
 ```
 

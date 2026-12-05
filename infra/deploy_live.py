@@ -5,7 +5,9 @@ import hashlib
 import io
 from ipaddress import IPv4Address
 from pathlib import Path
+import re
 import shlex
+import subprocess
 import time
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
@@ -18,7 +20,8 @@ SOURCE_FILES = (
     "sentinel/__init__.py", "sentinel/live.py", "sentinel/live_agents.py",
     "sentinel/live_store.py", "sentinel/live_decisions.py", "sentinel/forecast.py",
     "sentinel/storage.py", "sentinel/model.py", "sentinel/timestral_contract.py",
-    "sentinel/agent_risk.py", "sentinel/local_timestral.py",
+    "sentinel/agent_risk.py", "sentinel/risk_timestral.py", "sentinel/risk_observability.py",
+    "sentinel/local_timestral.py",
     "sentinel/surge/__init__.py", "sentinel/surge/dashboard.py", "sentinel/surge/data.py",
     "dashboard/index.html", "dashboard/live.js", "dashboard/live.css", "dashboard/agent-graph.js", "dashboard/explorer.js",
     "dashboard/risk.js", "dashboard/surge-widget.js", "dashboard/surge-widget.css",
@@ -26,7 +29,9 @@ SOURCE_FILES = (
 )
 
 
-def build_source():
+def build_source(dashboard_revision=None):
+    if dashboard_revision and not re.fullmatch(r"[a-f0-9]{40}", dashboard_revision):
+        raise ValueError("Provide the full commit SHA for the published dashboard assets")
     stream = io.BytesIO()
     with ZipFile(stream, "w") as archive:
         for name in SOURCE_FILES:
@@ -35,7 +40,11 @@ def build_source():
                 raise ValueError(f"Missing or redirected live release input: {name}")
             entry = ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
             entry.external_attr = 0o644 << 16
-            archive.writestr(entry, path.read_bytes().replace(b"\r\n", b"\n"), compress_type=ZIP_DEFLATED)
+            if dashboard_revision and name.startswith("dashboard/"):
+                data = subprocess.check_output(["git", "show", f"{dashboard_revision}:{name}"], cwd=ROOT)
+            else:
+                data = path.read_bytes()
+            archive.writestr(entry, data.replace(b"\r\n", b"\n"), compress_type=ZIP_DEFLATED)
     return stream.getvalue()
 
 
@@ -90,8 +99,9 @@ def main():
     parser.add_argument("--region", required=True)
     parser.add_argument("--profile")
     parser.add_argument("--stack", default="sentinel-timestral")
+    parser.add_argument("--dashboard-revision", help="Keep the dashboard assets from this commit for a backend-only release")
     args = parser.parse_args()
-    source = build_source()
+    source = build_source(args.dashboard_revision)
     bundle = ROOT / "build/sentinel-dataset.zip"
     if bundle.resolve() != bundle or not bundle.is_file():
         raise ValueError("Provide the prepared dataset at build/sentinel-dataset.zip")

@@ -2,10 +2,38 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from sentinel.live import LiveConsole
+from sentinel.live import LiveConsole, RiskFeed
 from sentinel.live_store import LiveStore
+
+
+class RiskFeedTest(unittest.TestCase):
+    def test_timestral_outage_serves_telemetry_then_recovers_at_same_replay_clock(self):
+        provider = Mock(side_effect=[ConnectionError(), {"available": True}])
+        observer = Mock()
+        feed = RiskFeed("bundle.zip", provider, observer)
+        fits = []
+
+        def fit(bundle, forecast_provider):
+            used = bool(forecast_provider({"scenario": []}))
+            model = Mock(started=len(fits), model={"timestral_used": used}, evaluation={})
+            fits.append(model)
+            return model
+
+        def retry(delay):
+            self.assertEqual(delay, 15)
+            self.assertIs(feed.snapshot(), fits[0].snapshot.return_value)
+            return False
+
+        with patch("sentinel.agent_risk.AgentRisk", side_effect=fit), patch.object(feed.closing, "wait", side_effect=retry):
+            with self.assertLogs(level="WARNING"):
+                feed._load()
+        self.assertIs(feed.model, fits[1])
+        self.assertEqual(feed.model.started, fits[0].started)
+        self.assertEqual([call.kwargs["status"] for call in observer.fit.call_args_list], ["degraded", "ready"])
+        observer.timestral.assert_called_once()
+        observer.score.assert_called_once()
 
 
 class ConsoleTest(unittest.TestCase):
