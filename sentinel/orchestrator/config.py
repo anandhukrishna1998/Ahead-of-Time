@@ -9,6 +9,9 @@ from ..storage import connect_settings
 
 ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / ".env")
+# Langfuse Python SDK accepts LANGFUSE_BASE_URL; local .env often uses LANGFUSE_HOST.
+if os.environ.get("LANGFUSE_HOST") and not os.environ.get("LANGFUSE_BASE_URL"):
+    os.environ["LANGFUSE_BASE_URL"] = os.environ["LANGFUSE_HOST"]
 
 MISTRAL_MODEL = "mistral-large-4-0"
 # USD per token, from docs.mistral.ai/models/mistral-large-4-0 ($0.70 / $0.07 cached / $2.10 per 1M tokens)

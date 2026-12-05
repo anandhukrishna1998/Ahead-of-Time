@@ -13,6 +13,7 @@ Every handoff, tool call and answer is published on the Bus, which the dashboard
 """
 import json
 import threading
+import time
 import uuid
 from collections import deque
 from datetime import datetime, timezone
@@ -24,6 +25,12 @@ from langfuse import propagate_attributes
 
 from ..orchestrator.config import MISTRAL_MODEL, clickhouse
 from ..orchestrator.graph import answer_text, chat
+from ..orchestrator.scores import (
+    SCORE_HUMAN_APPROVAL,
+    conversation_scores,
+    peak_match_grounded,
+    score_trace,
+)
 from ..orchestrator.tools import SerialClient, ensure_agent_outputs
 from ..orchestrator.tracing import CostTrackingHandler, langfuse
 from .data import SERIES, next_alert
@@ -284,6 +291,10 @@ class SurgeAgents:
                 problems.append("no surge is forecast for this series even at q90")
         status = ("rejected_by_validator" if problems else
                   "no_action_needed" if action == "monitor_only" else "awaiting_approval")
+        grounded = 0.0
+        if series in outlook.get("series", {}):
+            live = outlook["series"][series]["peak_q10_q50_q90"]
+            grounded = peak_match_grounded(q50, q90, live[1], live[2])
         item = {"id": "rx_" + uuid.uuid4().hex[:8], "series": series, "action": action, "peak_hour": peak_hour,
                 "peak_q50": q50, "peak_q90": q90, "rationale": rationale, "if_median_only": if_median,
                 "forecast_id": outlook["forecast_id"], "status": status, "problems": problems,
@@ -297,6 +308,11 @@ class SurgeAgents:
                 self.bus.prescriptions.insert(0, item)
             self.bus.emit("agent_message", "approval_gate",
                           f"Waiting for your approval: {action} for {series}", to="operator", prescription=item["id"])
+        score_trace(self.lf, self.trace_id, conversation_scores(
+            validation_passed=not problems,
+            evidence_grounded=grounded,
+            problems="; ".join(problems),
+        ))
         return json.dumps({"status": status, "problems": problems, "prescription_id": item["id"]})
 
     # ------------------------------------------------------------------ conversations
@@ -349,11 +365,14 @@ class SurgeAgents:
         self.bus.set_busy(AGENTS[target][0])
         handler = CostTrackingHandler()
         origin, _ = self.stream.latest()
+        outlook = self.stream.outlook()
+        started = time.perf_counter()
         with propagate_attributes(trace_name=f"surge-{kind}", session_id=self.stream.run_id,
                                   tags=["sentinel", "surge", kind],
-                                  metadata={"forecast_origin": origin.isoformat(), "model": MISTRAL_MODEL}):
+                                  metadata={"forecast_origin": origin.isoformat(), "forecast_id": outlook.get("forecast_id"),
+                                            "model": MISTRAL_MODEL, "run_id": self.stream.run_id}):
             with self.lf.start_as_current_observation(name=f"surge-{kind}", as_type="agent",
-                                                      input={"message": text, "to": target}) as root:
+                                                      input={"message": text, "to": target, "kind": kind}) as root:
                 self.trace_id = self.lf.get_current_trace_id()
                 config = {"callbacks": [handler], "run_name": target}
                 self.bus.status(target, "active")
@@ -369,7 +388,16 @@ class SurgeAgents:
                     agent = self.forecaster if target == "forecaster" else self.analyst
                     out = agent.invoke({"messages": [("user", text)]}, config={**config, "recursion_limit": 12})
                     answer = answer_text(out["messages"][-1])
-                root.update(output={"answer": answer})
+                latency_s = time.perf_counter() - started
+                usage = {**handler.totals, "cost_usd": round(handler.totals["cost_usd"], 6),
+                         "latency_s": round(latency_s, 3)}
+                root.update(output={"answer": answer}, metadata={"usage": usage,
+                                                                  "forecast_id": outlook.get("forecast_id")})
+                score_trace(self.lf, self.trace_id, conversation_scores(
+                    run_cost_usd=usage["cost_usd"],
+                    latency_s=latency_s,
+                    surge_alert_fired=(kind == "alert"),
+                ))
         self.bus.emit("agent_message", target, answer, to="operator", final=True)
         self.memory.append(("Operator" if kind == "chat" else "Stream alert", text))
         self.memory.append((AGENTS[target][0], answer[:1200]))
@@ -390,7 +418,13 @@ class SurgeAgents:
                       f"Recorded {decision}d · applied to the replay only (no provider change)" if decision == "approve"
                       else "Recorded rejected · nothing applied", to="orchestrator")
         self._record("operator", "approval", status, dict(item), trace_id=item["trace_id"])
-        self.lf.create_score(name="human_approval", value=status, trace_id=item["trace_id"], data_type="CATEGORICAL")
+        score_trace(self.lf, item["trace_id"], {
+            SCORE_HUMAN_APPROVAL: {
+                "value": status,
+                "data_type": "CATEGORICAL",
+                "comment": f"{item['action']} for {item['series']}",
+            },
+        })
         self.lf.flush()
         return item
 

@@ -16,6 +16,12 @@ from langfuse import propagate_attributes
 
 from .config import MISTRAL_MODEL, clickhouse
 from .graph import build_graph
+from .scores import (
+    SCORE_HUMAN_APPROVAL,
+    conversation_scores,
+    evidence_grounded_from_ids,
+    score_trace,
+)
 from .tools import RunContext, SerialClient, ensure_agent_outputs
 from .tracing import CostTrackingHandler, langfuse
 
@@ -57,13 +63,14 @@ def run(cutoff, dataset=DATASET, scenario=SCENARIO, lookback=120):
                                 "validation": state["validation"]}, metadata={"usage": usage})
 
     p, v = state["prescription"], state["validation"]
-    grounded = (1.0 if not p["evidence_ids"] else
-                1 - len(v["unknown_ids"]) / len(p["evidence_ids"]))
-    lf.create_score(name="validation_passed", value=1.0 if v["passed"] else 0.0, trace_id=trace["id"],
-                    data_type="BOOLEAN", comment="; ".join(v["problems"]) or "all checks passed")
-    lf.create_score(name="evidence_grounded", value=grounded, trace_id=trace["id"], data_type="NUMERIC",
-                    comment="share of cited event IDs that a tool actually returned")
-    lf.create_score(name="run_cost_usd", value=usage["cost_usd"], trace_id=trace["id"], data_type="NUMERIC")
+    grounded = evidence_grounded_from_ids(p.get("evidence_ids") or [], v.get("unknown_ids") or [])
+    score_trace(lf, trace["id"], conversation_scores(
+        validation_passed=bool(v["passed"]),
+        evidence_grounded=grounded,
+        run_cost_usd=usage["cost_usd"],
+        latency_s=latency_s,
+        problems="; ".join(v["problems"]),
+    ))
     lf.flush()
     return {"run_id": run_id, "status": state["status"], "prescription": p, "validation": v,
             "forecast": {k: ctx.forecast.get(k) for k in ("forecast_id", "model", "inference_ms", "cached")},
@@ -87,8 +94,9 @@ def approve(run_id, decision, reason):
               "prescription": json.loads(payload)}
     db.insert("sentinel.agent_outputs", [[run_id, trace_id, "human", "approval", status_value, json.dumps(result)]],
               column_names=["run_id", "trace_id", "agent", "kind", "status", "payload"])
-    lf.create_score(name="human_approval", value=status_value, trace_id=trace_id, data_type="CATEGORICAL",
-                    comment=reason)
+    score_trace(lf, trace_id, {
+        SCORE_HUMAN_APPROVAL: {"value": status_value, "data_type": "CATEGORICAL", "comment": reason},
+    })
     lf.flush()
     return {"run_id": run_id, "status": status_value, "trace_id": trace_id}
 

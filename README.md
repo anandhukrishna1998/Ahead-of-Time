@@ -51,11 +51,14 @@ The EC2 dashboard reads aggregated public session counts from ClickHouse and com
 
 The public HTTPS endpoint uses API Gateway and a VPC Lambda to reach a visitor listener on EC2 port 8766. The operator listener stays on loopback at port 8765. To publish or update the public endpoint after deploying the live service, run `python -m infra.deploy_public --profile PROFILE --region eu-west-3`. The command prints the shareable URL.
 
-For the full Surge discussion and approval workflow, start the dashboard with the original `--surge` option and configured ClickHouse, Mistral and Langfuse credentials, then open the Surge Forecast page.
+For the full Surge discussion and approval workflow, configure ClickHouse, Mistral and Langfuse in `.env`. The local replay uses the pinned Timestral weights and the `agentlogs.sessions` and `agentlogs.forecast_input` tables in ClickHouse. Run `uv run python -m sentinel prepare` if you also want the synthetic risk panel and live demo workers.
 
 ```sh
-python -m sentinel.live --port 8001 --surge
+uv sync --extra timestral
+uv run python -m sentinel.live --port 8001 --surge
 ```
+
+Open the [local Surge Forecast page](http://127.0.0.1:8001/#surge).
 
 | In the dashboard | What you see |
 | --- | --- |
@@ -69,8 +72,27 @@ every 10 s); the materialized view `agentlogs.live_hourly_mv` keeps hourly count
 writes a 48 h forecast to `agentlogs.live_forecasts`. A surge is an hour above the 95th percentile of the training
 history. On real data Timestral catches 95% of surge hours 1–6 h ahead with about 30% typical error, against 34% for
 the best naive rule (`python -m sentinel.experiments.covariate_backtest targets`). The replay pauses while the agents
-deliberate. Each conversation is one Langfuse trace with every Mistral call (tokens, cost, latency) and tool call;
-decisions are stored in `sentinel.agent_outputs` and as a `human_approval` score.
+deliberate. Each conversation has one Langfuse trace with Mistral generation and tool observations. ClickHouse stores proposals and decisions in `sentinel.agent_outputs`.
+
+### Verify Langfuse scores locally
+
+In **Ask the agents**, send `@forecaster What is the current GPT forecast peak?` and find the new `surge-chat` trace in your configured Langfuse project. When the replay detects a q90 threshold crossing, check the `surge-alert` trace. If a demo prescription is awaiting approval, choose **Reject** to verify that `human_approval` records `rejected` on its originating trace.
+
+| Trace | Scores |
+| --- | --- |
+| `surge-chat` and `surge-alert` | `run_cost_usd`, `latency_s`, `surge_alert_fired` (`false` for chat and `true` for automatic alerts) |
+| Surge prescription validation | `validation_passed`, `evidence_grounded` on the chat or alert that submitted the prescription |
+| `sentinel-run` (batch orchestrator) | `validation_passed`, `evidence_grounded`, `run_cost_usd`, `latency_s` |
+| Surge or batch operator decision | `human_approval` (`approved` or `rejected`) on the originating trace |
+
+To test the batch trace, run the orchestrator against the published replay. It prints the Langfuse trace URL. If the run reports `awaiting_approval`, substitute its run ID in the second command.
+
+```sh
+uv run python -m sentinel.orchestrator run --cutoff 2026-10-13T11:15:00+00:00
+uv run python -m sentinel.orchestrator approve --run-id RUN_ID --decision reject --reason "Local score check"
+```
+
+The forecast-only scores `forecast_latency_ms` and `surge_possible_any_series` are defined in the tracing helper and still need to be connected to the forecast path.
 
 ## Run the importer
 
