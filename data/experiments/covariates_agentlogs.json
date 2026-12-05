@@ -1,0 +1,143 @@
+{
+ "meta": {
+  "series": [
+   "all",
+   "claude-opus",
+   "claude-sonnet",
+   "gpt"
+  ],
+  "origins": 112,
+  "context_h": 504,
+  "horizon_h": 24
+ },
+ "results": [
+  {
+   "case": "agentlogs",
+   "target": "incidents",
+   "variant": "timestral+none",
+   "wql": 0.3098,
+   "mae_q50": 0.5996,
+   "coverage_80": 0.888
+  },
+  {
+   "case": "agentlogs",
+   "target": "incidents",
+   "variant": "timestral+volume",
+   "wql": 0.3049,
+   "mae_q50": 0.5899,
+   "coverage_80": 0.89
+  },
+  {
+   "case": "agentlogs",
+   "target": "incidents",
+   "variant": "timestral+risk",
+   "wql": 0.3095,
+   "mae_q50": 0.5997,
+   "coverage_80": 0.887
+  },
+  {
+   "case": "agentlogs",
+   "target": "incidents",
+   "variant": "timestral+calendar_known",
+   "wql": 0.3095,
+   "mae_q50": 0.5973,
+   "coverage_80": 0.813
+  },
+  {
+   "case": "agentlogs",
+   "target": "incidents",
+   "variant": "timestral+volume+calendar",
+   "wql": 0.307,
+   "mae_q50": 0.5932,
+   "coverage_80": 0.847
+  },
+  {
+   "case": "agentlogs",
+   "target": "incidents",
+   "variant": "timestral+all",
+   "wql": 0.3065,
+   "mae_q50": 0.5928,
+   "coverage_80": 0.859
+  },
+  {
+   "case": "agentlogs",
+   "target": "incidents",
+   "variant": "baseline_seasonal_naive_24h",
+   "wql": 0.6437,
+   "mae_q50": 0.8438,
+   "coverage_80": 0.569
+  },
+  {
+   "case": "agentlogs",
+   "target": "incidents",
+   "variant": "baseline_weekly_mean",
+   "wql": 0.5456,
+   "mae_q50": 0.7152,
+   "coverage_80": 0.0
+  },
+  {
+   "case": "agentlogs",
+   "target": "failure_rate",
+   "variant": "timestral+none",
+   "wql": 0.3846,
+   "mae_q50": 0.0366,
+   "coverage_80": 0.896
+  },
+  {
+   "case": "agentlogs",
+   "target": "failure_rate",
+   "variant": "timestral+volume",
+   "wql": 0.3817,
+   "mae_q50": 0.0364,
+   "coverage_80": 0.895
+  },
+  {
+   "case": "agentlogs",
+   "target": "failure_rate",
+   "variant": "timestral+risk",
+   "wql": 0.3846,
+   "mae_q50": 0.0366,
+   "coverage_80": 0.887
+  },
+  {
+   "case": "agentlogs",
+   "target": "failure_rate",
+   "variant": "timestral+calendar_known",
+   "wql": 0.3872,
+   "mae_q50": 0.0366,
+   "coverage_80": 0.835
+  },
+  {
+   "case": "agentlogs",
+   "target": "failure_rate",
+   "variant": "timestral+volume+calendar",
+   "wql": 0.3849,
+   "mae_q50": 0.0365,
+   "coverage_80": 0.856
+  },
+  {
+   "case": "agentlogs",
+   "target": "failure_rate",
+   "variant": "timestral+all",
+   "wql": 0.3844,
+   "mae_q50": 0.0365,
+   "coverage_80": 0.858
+  },
+  {
+   "case": "agentlogs",
+   "target": "failure_rate",
+   "variant": "baseline_seasonal_naive_24h",
+   "wql": 0.7736,
+   "mae_q50": 0.0582,
+   "coverage_80": 0.514
+  },
+  {
+   "case": "agentlogs",
+   "target": "failure_rate",
+   "variant": "baseline_weekly_mean",
+   "wql": 0.6882,
+   "mae_q50": 0.0518,
+   "coverage_80": 0.0
+  }
+ ]
+}

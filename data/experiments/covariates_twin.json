@@ -1,0 +1,830 @@
+{
+ "meta": {
+  "cutoffs_per_day": 141,
+  "lookback": 120,
+  "horizons": {
+   "flagged_sessions": 30,
+   "policy_alert_rate": 15,
+   "audit_coverage": 15
+  },
+  "rules": {
+   "flagged_sessions": [
+    "q90",
+    ">=",
+    2.0
+   ],
+   "policy_alert_rate": [
+    "q90",
+    ">=",
+    5.0
+   ],
+   "audit_coverage": [
+    "q10",
+    "<",
+    0.95
+   ]
+  }
+ },
+ "results": [
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "flagged_sessions",
+   "variant": "timestral+none",
+   "wql": 0.5946,
+   "mae_q50": 0.0826,
+   "coverage_80": 0.986,
+   "alarms": 42,
+   "precision": 0.167,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "flagged_sessions",
+   "variant": "timestral+activity",
+   "wql": 0.6036,
+   "mae_q50": 0.0891,
+   "coverage_80": 0.97,
+   "alarms": 37,
+   "precision": 0.189,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "flagged_sessions",
+   "variant": "timestral+cross_target",
+   "wql": 0.56,
+   "mae_q50": 0.081,
+   "coverage_80": 0.987,
+   "alarms": 35,
+   "precision": 0.2,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "flagged_sessions",
+   "variant": "timestral+security",
+   "wql": 0.5697,
+   "mae_q50": 0.0889,
+   "coverage_80": 0.981,
+   "alarms": 37,
+   "precision": 0.189,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "flagged_sessions",
+   "variant": "timestral+all",
+   "wql": 0.6322,
+   "mae_q50": 0.0841,
+   "coverage_80": 0.983,
+   "alarms": 33,
+   "precision": 0.212,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "flagged_sessions",
+   "variant": "timestral_joint_targets",
+   "wql": 0.5626,
+   "mae_q50": 0.0799,
+   "coverage_80": 0.987,
+   "alarms": 38,
+   "precision": 0.184,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "flagged_sessions",
+   "variant": "baseline_persistence",
+   "wql": 0.8449,
+   "mae_q50": 0.1245,
+   "coverage_80": 0.975,
+   "alarms": 8,
+   "precision": 0.875,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "flagged_sessions",
+   "variant": "baseline_quiet",
+   "wql": 0.5,
+   "mae_q50": 0.0737,
+   "coverage_80": 0.986,
+   "alarms": 0,
+   "precision": 0.0,
+   "recall": 0.0,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": null,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "policy_alert_rate",
+   "variant": "timestral+none",
+   "wql": 0.5573,
+   "mae_q50": 0.5571,
+   "coverage_80": 0.988,
+   "alarms": 43,
+   "precision": 0.163,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "policy_alert_rate",
+   "variant": "timestral+activity",
+   "wql": 0.5707,
+   "mae_q50": 0.5994,
+   "coverage_80": 0.977,
+   "alarms": 43,
+   "precision": 0.163,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "policy_alert_rate",
+   "variant": "timestral+cross_target",
+   "wql": 0.5276,
+   "mae_q50": 0.5257,
+   "coverage_80": 0.986,
+   "alarms": 32,
+   "precision": 0.219,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "policy_alert_rate",
+   "variant": "timestral+security",
+   "wql": 0.5303,
+   "mae_q50": 0.5739,
+   "coverage_80": 0.982,
+   "alarms": 36,
+   "precision": 0.194,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "policy_alert_rate",
+   "variant": "timestral+all",
+   "wql": 0.5591,
+   "mae_q50": 0.5412,
+   "coverage_80": 0.984,
+   "alarms": 35,
+   "precision": 0.2,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "policy_alert_rate",
+   "variant": "timestral_joint_targets",
+   "wql": 0.5369,
+   "mae_q50": 0.5376,
+   "coverage_80": 0.986,
+   "alarms": 34,
+   "precision": 0.206,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "policy_alert_rate",
+   "variant": "baseline_persistence",
+   "wql": 0.7924,
+   "mae_q50": 0.7921,
+   "coverage_80": 0.976,
+   "alarms": 9,
+   "precision": 0.778,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "policy_alert_rate",
+   "variant": "baseline_quiet",
+   "wql": 0.5,
+   "mae_q50": 0.4998,
+   "coverage_80": 0.987,
+   "alarms": 0,
+   "precision": 0.0,
+   "recall": 0.0,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": null,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "audit_coverage",
+   "variant": "timestral+none",
+   "wql": 0.0039,
+   "mae_q50": 0.0093,
+   "coverage_80": 0.992,
+   "alarms": 4,
+   "precision": 1.0,
+   "recall": 0.211,
+   "first_alarm_vs_onset_min": {
+    "monitoring_interruption": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "audit_coverage",
+   "variant": "timestral+activity",
+   "wql": 0.0038,
+   "mae_q50": 0.009,
+   "coverage_80": 0.992,
+   "alarms": 4,
+   "precision": 1.0,
+   "recall": 0.211,
+   "first_alarm_vs_onset_min": {
+    "monitoring_interruption": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "audit_coverage",
+   "variant": "timestral+cross_target",
+   "wql": 0.0037,
+   "mae_q50": 0.0089,
+   "coverage_80": 0.993,
+   "alarms": 4,
+   "precision": 1.0,
+   "recall": 0.211,
+   "first_alarm_vs_onset_min": {
+    "monitoring_interruption": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "audit_coverage",
+   "variant": "timestral+security",
+   "wql": 0.0036,
+   "mae_q50": 0.0083,
+   "coverage_80": 0.993,
+   "alarms": 4,
+   "precision": 1.0,
+   "recall": 0.211,
+   "first_alarm_vs_onset_min": {
+    "monitoring_interruption": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "audit_coverage",
+   "variant": "timestral+all",
+   "wql": 0.0037,
+   "mae_q50": 0.0085,
+   "coverage_80": 0.994,
+   "alarms": 4,
+   "precision": 1.0,
+   "recall": 0.211,
+   "first_alarm_vs_onset_min": {
+    "monitoring_interruption": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "audit_coverage",
+   "variant": "timestral_joint_targets",
+   "wql": 0.0038,
+   "mae_q50": 0.0092,
+   "coverage_80": 0.993,
+   "alarms": 4,
+   "precision": 1.0,
+   "recall": 0.211,
+   "first_alarm_vs_onset_min": {
+    "monitoring_interruption": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "audit_coverage",
+   "variant": "baseline_persistence",
+   "wql": 0.0048,
+   "mae_q50": 0.0096,
+   "coverage_80": 0.99,
+   "alarms": 4,
+   "precision": 1.0,
+   "recall": 0.211,
+   "first_alarm_vs_onset_min": {
+    "monitoring_interruption": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "development",
+   "target": "audit_coverage",
+   "variant": "baseline_quiet",
+   "wql": 0.0036,
+   "mae_q50": 0.0071,
+   "coverage_80": 0.993,
+   "alarms": 0,
+   "precision": 0.0,
+   "recall": 0.0,
+   "first_alarm_vs_onset_min": {
+    "monitoring_interruption": null,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "flagged_sessions",
+   "variant": "timestral+none",
+   "wql": 0.6463,
+   "mae_q50": 0.0937,
+   "coverage_80": 0.986,
+   "alarms": 48,
+   "precision": 0.146,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "flagged_sessions",
+   "variant": "timestral+activity",
+   "wql": 0.6345,
+   "mae_q50": 0.0951,
+   "coverage_80": 0.972,
+   "alarms": 40,
+   "precision": 0.175,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "flagged_sessions",
+   "variant": "timestral+cross_target",
+   "wql": 0.6163,
+   "mae_q50": 0.0973,
+   "coverage_80": 0.986,
+   "alarms": 34,
+   "precision": 0.206,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "flagged_sessions",
+   "variant": "timestral+security",
+   "wql": 0.6267,
+   "mae_q50": 0.1051,
+   "coverage_80": 0.98,
+   "alarms": 42,
+   "precision": 0.167,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "flagged_sessions",
+   "variant": "timestral+all",
+   "wql": 0.8783,
+   "mae_q50": 0.0957,
+   "coverage_80": 0.982,
+   "alarms": 32,
+   "precision": 0.219,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "flagged_sessions",
+   "variant": "timestral_joint_targets",
+   "wql": 0.6133,
+   "mae_q50": 0.0942,
+   "coverage_80": 0.986,
+   "alarms": 38,
+   "precision": 0.184,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "flagged_sessions",
+   "variant": "baseline_persistence",
+   "wql": 0.8796,
+   "mae_q50": 0.1296,
+   "coverage_80": 0.975,
+   "alarms": 8,
+   "precision": 0.875,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "flagged_sessions",
+   "variant": "baseline_quiet",
+   "wql": 0.5,
+   "mae_q50": 0.0737,
+   "coverage_80": 0.986,
+   "alarms": 0,
+   "precision": 0.0,
+   "recall": 0.0,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": null,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "policy_alert_rate",
+   "variant": "timestral+none",
+   "wql": 0.615,
+   "mae_q50": 0.9327,
+   "coverage_80": 0.987,
+   "alarms": 53,
+   "precision": 0.132,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "policy_alert_rate",
+   "variant": "timestral+activity",
+   "wql": 0.6437,
+   "mae_q50": 1.0176,
+   "coverage_80": 0.975,
+   "alarms": 51,
+   "precision": 0.137,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "policy_alert_rate",
+   "variant": "timestral+cross_target",
+   "wql": 0.5529,
+   "mae_q50": 0.8364,
+   "coverage_80": 0.987,
+   "alarms": 43,
+   "precision": 0.163,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "policy_alert_rate",
+   "variant": "timestral+security",
+   "wql": 0.572,
+   "mae_q50": 0.9218,
+   "coverage_80": 0.98,
+   "alarms": 43,
+   "precision": 0.163,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "policy_alert_rate",
+   "variant": "timestral+all",
+   "wql": 0.7225,
+   "mae_q50": 0.8447,
+   "coverage_80": 0.982,
+   "alarms": 42,
+   "precision": 0.167,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "policy_alert_rate",
+   "variant": "timestral_joint_targets",
+   "wql": 0.5692,
+   "mae_q50": 0.877,
+   "coverage_80": 0.987,
+   "alarms": 44,
+   "precision": 0.159,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "policy_alert_rate",
+   "variant": "baseline_persistence",
+   "wql": 0.8231,
+   "mae_q50": 1.1519,
+   "coverage_80": 0.976,
+   "alarms": 9,
+   "precision": 0.778,
+   "recall": 0.189,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "policy_alert_rate",
+   "variant": "baseline_quiet",
+   "wql": 0.5,
+   "mae_q50": 0.6997,
+   "coverage_80": 0.986,
+   "alarms": 0,
+   "precision": 0.0,
+   "recall": 0.0,
+   "first_alarm_vs_onset_min": {
+    "isolated_policy_alert": null,
+    "correlated_policy_alerts": null,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "audit_coverage",
+   "variant": "timestral+none",
+   "wql": 0.0047,
+   "mae_q50": 0.012,
+   "coverage_80": 0.99,
+   "alarms": 10,
+   "precision": 0.4,
+   "recall": 0.211,
+   "first_alarm_vs_onset_min": {
+    "monitoring_interruption": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "audit_coverage",
+   "variant": "timestral+activity",
+   "wql": 0.0045,
+   "mae_q50": 0.0116,
+   "coverage_80": 0.991,
+   "alarms": 10,
+   "precision": 0.4,
+   "recall": 0.211,
+   "first_alarm_vs_onset_min": {
+    "monitoring_interruption": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "audit_coverage",
+   "variant": "timestral+cross_target",
+   "wql": 0.0044,
+   "mae_q50": 0.0114,
+   "coverage_80": 0.992,
+   "alarms": 10,
+   "precision": 0.4,
+   "recall": 0.211,
+   "first_alarm_vs_onset_min": {
+    "monitoring_interruption": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "audit_coverage",
+   "variant": "timestral+security",
+   "wql": 0.0041,
+   "mae_q50": 0.0102,
+   "coverage_80": 0.993,
+   "alarms": 10,
+   "precision": 0.4,
+   "recall": 0.211,
+   "first_alarm_vs_onset_min": {
+    "monitoring_interruption": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "audit_coverage",
+   "variant": "timestral+all",
+   "wql": 0.0042,
+   "mae_q50": 0.0106,
+   "coverage_80": 0.993,
+   "alarms": 10,
+   "precision": 0.4,
+   "recall": 0.211,
+   "first_alarm_vs_onset_min": {
+    "monitoring_interruption": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "audit_coverage",
+   "variant": "timestral_joint_targets",
+   "wql": 0.0045,
+   "mae_q50": 0.0118,
+   "coverage_80": 0.992,
+   "alarms": 10,
+   "precision": 0.4,
+   "recall": 0.211,
+   "first_alarm_vs_onset_min": {
+    "monitoring_interruption": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "audit_coverage",
+   "variant": "baseline_persistence",
+   "wql": 0.0062,
+   "mae_q50": 0.0124,
+   "coverage_80": 0.988,
+   "alarms": 5,
+   "precision": 0.8,
+   "recall": 0.211,
+   "first_alarm_vs_onset_min": {
+    "monitoring_interruption": 1,
+    "benign_spike_false_alarms": 0
+   }
+  },
+  {
+   "case": "twin",
+   "split": "holdout",
+   "target": "audit_coverage",
+   "variant": "baseline_quiet",
+   "wql": 0.0036,
+   "mae_q50": 0.0071,
+   "coverage_80": 0.993,
+   "alarms": 0,
+   "precision": 0.0,
+   "recall": 0.0,
+   "first_alarm_vs_onset_min": {
+    "monitoring_interruption": null,
+    "benign_spike_false_alarms": 0
+   }
+  }
+ ]
+}
