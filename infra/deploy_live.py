@@ -18,7 +18,7 @@ from botocore.exceptions import ClientError
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_FILES = (
     "sentinel/__init__.py", "sentinel/live.py", "sentinel/live_agents.py",
-    "sentinel/live_store.py", "sentinel/live_decisions.py", "sentinel/forecast.py",
+    "sentinel/live_store.py", "sentinel/forecast.py",
     "sentinel/storage.py", "sentinel/model.py", "sentinel/timestral_contract.py",
     "sentinel/agent_risk.py", "sentinel/risk_timestral.py", "sentinel/risk_observability.py",
     "sentinel/local_timestral.py",

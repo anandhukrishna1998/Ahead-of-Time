@@ -10,14 +10,13 @@ import uuid
 from collections import defaultdict, deque
 from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
-from functools import partial
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv4Address
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from .live_agents import LiveAgents
-from .live_decisions import LIVE_HORIZONS, decide_live
 from .live_store import LiveStore
 
 
@@ -31,6 +30,72 @@ def now():
 
 def floor_minute(instant):
     return instant.replace(second=0, microsecond=0)
+
+
+def _utc(value):
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value)
+    if not isinstance(value, datetime) or value.utcoffset() is None:
+        raise ValueError("Live timestamps must include a timezone")
+    return value.astimezone(timezone.utc)
+
+
+def prescribe_live(rows, cutoff):
+    """Propose evidence-backed human review from the latest closed minute."""
+    cutoff = _utc(cutoff)
+    if cutoff.second or cutoff.microsecond:
+        raise ValueError("Live cutoffs must be whole minutes")
+    target_bucket = cutoff - MINUTE
+    latest = {}
+    for row in rows:
+        minute = _utc(row["bucket"])
+        if minute.second or minute.microsecond:
+            raise ValueError("A live feature bucket must begin on a whole minute")
+        if row.get("ingested_at") is not None and _utc(row["ingested_at"]) > cutoff:
+            continue
+        if minute != target_bucket:
+            continue
+        workload = row["workload_id"]
+        if workload in latest:
+            raise ValueError("Duplicate live feature bucket")
+        latest[workload] = row
+    candidates = []
+    for workload, row in sorted(latest.items()):
+        evidence = []
+        flags, items, coverage = (row.get(k) for k in ("flagged_sessions", "review_items", "audit_coverage"))
+        if flags is not None:
+            evidence.append(f"{flags:g} live worker sessions had a blocked operation in the last completed minute.")
+        if items is not None:
+            evidence.append(f"Workers identified {items:g} source review items in that minute.")
+        if coverage is not None:
+            evidence.append(f"{coverage:.0%} of expected live agents checked in.")
+
+        if flags is not None and flags > 0:
+            priority, magnitude = 4, flags
+            action, title = "review_blocked", "Review blocked worker operations"
+            reason = "The live worker policy gate blocked an operation. Inspect the affected batch before closing it."
+        elif items is not None and items > 0:
+            priority, magnitude = 3, items
+            action, title = "review_findings", "Review the flagged source records"
+            reason = "The workers found records that require a human check."
+        elif coverage is not None and coverage < 1:
+            priority, magnitude = 2, 1 - coverage
+            action, title = "check_coverage", "Check missing agent reports"
+            reason = "Some expected agents did not report during the last completed minute."
+        elif flags is not None and items is not None and coverage == 1:
+            priority, magnitude = 0, 0
+            action, title = "monitor", "Continue monitoring"
+            reason = "All expected agents checked in and workers recorded zero review items or blocked sessions."
+        else:
+            continue
+        candidates.append(((priority, magnitude), workload, action, title, reason, evidence))
+    if not candidates:
+        return None
+    _, workload, action, title, reason, evidence = max(candidates, key=lambda candidate: candidate[0])
+    key = f"{cutoff.isoformat()}|{workload}|{action}"
+    return {"id": "review_" + sha256(key.encode()).hexdigest()[:20], "created_at": cutoff.isoformat(),
+            "status": "pending", "workload_id": workload, "action": action, "method": "rules",
+            "title": title, "reason": reason, "evidence": evidence}
 
 
 class RiskFeed:
@@ -120,9 +185,8 @@ def start_full_surge(server, closing):
 
 
 class LiveConsole:
-    def __init__(self, store, bundle, predictor=None):
+    def __init__(self, store, bundle):
         self.store = store
-        self.predictor = predictor
         self.run_id = uuid.uuid4().hex
         self.started = now()
         self.next_bucket = floor_minute(self.started) + MINUTE
@@ -131,7 +195,7 @@ class LiveConsole:
         self.events = deque(maxlen=150)
         self.buckets = defaultdict(list)
         self.minutes = deque(maxlen=2000)
-        self.forecast, self.proposal = decide_live([], floor_minute(self.started), predict=predictor)
+        self.proposal = None
         self.exit = threading.Event()
         self.runtime = LiveAgents(self.emit, bundle)
         self.clock = threading.Thread(target=self.tick, name="live-minutes", daemon=True)
@@ -217,13 +281,12 @@ class LiveConsole:
                         self.close_minute(self.next_bucket)
                         self.next_bucket += MINUTE
                     rows = list(self.minutes)
-                forecast, proposal = decide_live(rows, origin, predict=self.predictor)
+                proposal = prescribe_live(rows, origin)
                 with self.lock:
-                    self.store.append(self.run_id, "forecast", forecast)
                     if proposal:
                         proposal["id"] = self.run_id + "_" + proposal["id"]
                         self.store.append(self.run_id, "prescription", proposal)
-                    self.forecast, self.proposal = forecast, proposal
+                    self.proposal = proposal
             except Exception:
                 logging.exception("Could not publish the live minute")
 
@@ -236,7 +299,7 @@ class LiveConsole:
             return {"run_id": self.run_id, "started_at": self.started.isoformat(), "now": now().isoformat(),
                     "source": "Live workers reviewing synthetic twin telemetry for five demo domains (education, finance, healthcare, legal, news)",
                     "agents": active + recent, "events": list(self.events)[:80], "minutes": list(self.minutes)[-300:],
-                    "forecast": self.forecast, "prescription": self.proposal,
+                    "prescription": self.proposal,
                     "storage": {"status": storage["status"]} if public else storage,
                     "decisions": [] if public else self.store.decisions()[-15:][::-1]}
 
@@ -464,15 +527,13 @@ def main():
         parser.error("--visitor-ip must be a private unicast address")
     if args.surge_model_python and not (args.surge_model_root and args.clickhouse_config):
         parser.error("--surge-model-python requires --surge-model-root and --clickhouse-config")
-    predictor = risk_predictor = None
+    risk_predictor = None
     if args.timestral_endpoint:
-        from .forecast import predict
         from .risk_timestral import RiskTimestral
         endpoint = json.loads(args.timestral_endpoint.read_text())
-        predictor = partial(predict, endpoint, horizons=LIVE_HORIZONS)
         risk_predictor = RiskTimestral(endpoint)
     store = LiveStore(args.journal, args.clickhouse_config)
-    console = LiveConsole(store, args.bundle, predictor)
+    console = LiveConsole(store, args.bundle)
     with ExitStack() as stack:
         server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", args.port), Handler))
         if args.visitor_ip:

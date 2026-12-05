@@ -55,9 +55,8 @@
 .sw-rec-meta { color: var(--muted); font-size: 12.5px; margin: 0; }
 .sw-rec-nums { display: flex; gap: 18px; margin: 8px 0 0; } .sw-rec-nums dt { font-size: 11px; color: var(--dim); } .sw-rec-nums dd { margin: 0; font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .sw-note-line { justify-self: center; font-size: 12px; color: var(--muted); padding: 2px 10px; border: 1px dashed var(--edge); border-radius: 999px; }
-.sw-risk-query { display: grid; gap: 6px; padding: 10px 16px; border-top: 1px solid var(--edge); }
-.sw-risk-query button { text-align: left; color: var(--accent); font-size: 12px; }
-#sw-risk-answer { margin: 8px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+#sw-risk-answer { margin: 0; padding: 10px 16px; border-top: 1px solid var(--edge); font-size: 13px; overflow-wrap: anywhere; }
+#sw-risk-answer[hidden] { display: none; }
 .sw-ask { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--edge); }
 .sw-ask input { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--strong-edge); border-radius: 4px; background: var(--field); color: var(--ink); font: inherit; }
 .sw-error { color: #ff9c8f; padding: 0 16px 12px; font-size: 12.5px; }

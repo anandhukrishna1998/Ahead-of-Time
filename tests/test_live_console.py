@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from sentinel.live import LiveConsole, RiskFeed
+from sentinel.live import LiveConsole, RiskFeed, prescribe_live
 from sentinel.live_store import LiveStore
 
 
@@ -83,3 +83,17 @@ class ConsoleTest(unittest.TestCase):
         self.assertEqual(row["audit_coverage"], 0)
         self.assertIsNone(row["flagged_sessions"])
         self.assertIsNone(row["review_items"])
+
+    def test_prescribe_live_enforces_cutoff_and_priority(self):
+        cutoff = self.minute + timedelta(minutes=1)
+        late = {"bucket": self.minute.isoformat(), "workload_id": "finance", "flagged_sessions": 2,
+                "review_items": 3, "audit_coverage": 1.0, "ingested_at": (cutoff + timedelta(seconds=1)).isoformat()}
+        self.assertIsNone(prescribe_live([late], cutoff))
+        rows = [
+            {"bucket": self.minute.isoformat(), "workload_id": "finance", "flagged_sessions": 0,
+             "review_items": 0, "audit_coverage": 1.0},
+            {"bucket": self.minute.isoformat(), "workload_id": "education", "flagged_sessions": 0,
+             "review_items": 0, "audit_coverage": 0.5},
+        ]
+        action = prescribe_live(rows, cutoff)
+        self.assertEqual((action["action"], action["workload_id"]), ("check_coverage", "education"))

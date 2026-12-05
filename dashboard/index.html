@@ -33,7 +33,6 @@
       <a class="nav-link" href="#predictions" title="Predictions" aria-current="page"><svg class="nav-icon" aria-hidden="true"><use href="#i-forecast"/></svg><span class="nav-label">Predictions</span></a>
       <a class="nav-link" href="#explorer" title="Chart Explorer"><svg class="nav-icon" aria-hidden="true"><use href="#i-chart"/></svg><span class="nav-label">Chart Explorer</span></a>
       <a class="nav-link" href="#agents" title="Agent Map"><svg class="nav-icon" aria-hidden="true"><use href="#i-map"/></svg><span class="nav-label">Agent Map</span></a>
-      <a class="nav-link" href="#forecast" title="Forecasts"><svg class="nav-icon" aria-hidden="true"><use href="#i-forecast"/></svg><span class="nav-label">Forecasts</span></a>
       <a class="nav-link" href="#surge" title="Surge Forecast"><svg class="nav-icon" aria-hidden="true"><use href="#i-surge"/></svg><span class="nav-label">Surge Forecast</span></a>
       <a class="nav-link" href="#review" title="Review Queue"><svg class="nav-icon" aria-hidden="true"><use href="#i-review"/></svg><span class="nav-label">Review Queue</span></a>
     </nav>
@@ -121,28 +120,6 @@
         <ol class="events" id="events"><li class="empty">Waiting for events.</li></ol>
       </section></div>
       </div>
-    </section>
-
-    <section class="view panel forecast" id="forecast" aria-labelledby="forecast-title" hidden>
-      <div class="panel-head"><div><h2 id="forecast-title">Workload forecast · synthetic twin domains</h2><p id="forecast-detail">Waiting for completed minutes.</p></div>
-        <div class="selects"><label>Workload<select id="workload-select" disabled></select></label><label>Signal<select id="target-select"><option value="review_items">Source records needing review</option><option value="tool_calls">Live tool calls</option><option value="flagged_sessions">Workers with blocked operations</option><option value="policy_alert_rate">Denied per 100 live calls</option><option value="audit_coverage">Live audit coverage</option></select></label></div>
-      </div>
-      <div class="forecast-grid">
-        <div class="plot">
-          <div class="legend"><span><i class="swatch observed"></i>Observed</span><span><i class="swatch projected"></i>Forecast</span><span id="range-legend" hidden><i class="swatch interval"></i>10th–90th percentile</span></div>
-          <div class="chart-area"><canvas id="chart" role="img" aria-label="Waiting for workload observations"></canvas><div class="chart-empty" id="chart-empty">Waiting for the first completed minute.</div></div>
-          <p class="signal-note" id="signal-note"></p>
-        </div>
-        <dl class="facts">
-          <div><dt>Forecast source</dt><dd id="model">—</dd></div>
-          <div><dt>Input cutoff · UTC</dt><dd id="origin">—</dd></div>
-          <div><dt>Input history</dt><dd id="input-history">—</dd></div>
-          <div><dt>Forecast horizon</dt><dd id="horizon">—</dd></div>
-          <div><dt>Latest observed minute</dt><dd id="latest-minute">—</dd></div>
-          <div><dt>First predicted minute</dt><dd id="first-prediction">—</dd></div>
-        </dl>
-      </div>
-      <details class="measurements"><summary>Observed minute summaries</summary><div class="table-wrap"><table><thead><tr><th>Minute start · UTC</th><th>Source review items</th><th>Live tool calls</th><th>Workers blocked</th><th>Denied per 100 live calls</th><th>Live audit coverage</th></tr></thead><tbody id="minute-rows"></tbody></table></div></details>
     </section>
 
     <section id="surge" class="view" aria-labelledby="surge-title" hidden><div id="surge-view"></div></section>

@@ -309,12 +309,11 @@
       this.get("legend").replaceChildren();
       this.get("plot").dataset.view = this.view;
       const measured = groups.reduce((count,g) => count + g.observed.filter(p => number(p.v)).length, 0);
-      const model = f.model || "Forecast";
-      const forecastInfo = f.status === "ready" ? model +
-        (groups.some(g => g.forecast.length) ? "" : " · No forecast for this selection") :
-        (f.status === "unavailable" ? model + " unavailable" : "Waiting for a completed forecast");
-      this.get("foot").textContent = measured + " measured workload-minutes in the received history · " +
-        forecastInfo + (f.origin ? " · Forecast cutoff " + clock(Date.parse(f.origin)) + " UTC" : "");
+      const forecastText = this.s.forecast ? " · " + (
+        f.status === "ready" ? (f.model || "Forecast") + (groups.some(g => g.forecast.length) ? "" : " · No forecast for this selection") :
+        f.status === "unavailable" ? (f.model || "Forecast") + " unavailable" : "Waiting for a completed forecast"
+      ) + (f.origin ? " · Forecast cutoff " + clock(Date.parse(f.origin)) + " UTC" : "") : "";
+      this.get("foot").textContent = measured + " measured workload-minutes in the received history" + forecastText;
       if (this.view === "search") {
         const q = this.get("filter").value.trim().toLowerCase();
         this.get("plot").replaceChildren(this.eventTable(this.events().filter(e =>

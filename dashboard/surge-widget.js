@@ -44,9 +44,7 @@
     <div class="sw-chat-head"><div><h2 id="sw-chat-title">Ask the agents</h2><p id="sw-chat-status">Agent risk and session demand</p></div>
       <button type="button" class="icon-button" id="sw-chat-close" aria-label="Close chat">✕</button></div>
     <ol id="sw-feed" class="sw-feed" aria-live="polite"></ol>
-    <div class="sw-risk-query"><button type="button" id="sw-risk-question"></button>
-      <button type="button" id="sw-demand-question" hidden>Which model families could see a surge?</button>
-      <p id="sw-risk-answer" role="status" hidden></p></div>
+    <p id="sw-risk-answer" role="status" hidden></p>
     <form id="sw-ask" class="sw-ask">
       <label class="sr-only" for="sw-q">Question</label>
       <input id="sw-q" maxlength="1000" placeholder="Ask about agent risk or session demand">
@@ -59,7 +57,6 @@
   toggle.dataset.openChat = ""; toggle.textContent = "Ask the agents";
   document.querySelector(".topbar-meta")?.prepend(toggle);
   const $ = id => document.getElementById(id);
-  $("sw-risk-question").textContent = window.SentinelAgentRisk.question;
   function publicMode() {
     if (visitor) return;
     visitor = true;
@@ -67,7 +64,6 @@
     canDecide = false;
     toggle.textContent = $("sw-chat-title").textContent = $("sw-rx-chat").textContent = "Ask about forecasts";
     $("sw-chat-status").textContent = "Rule-based answers from the published forecasts";
-    $("sw-demand-question").hidden = false;
     $("sw-rx-title").textContent = "Capacity guidance";
     $("sw-risk-answer").hidden = true;
     $("sw-feed").replaceChildren();
@@ -499,11 +495,9 @@
       const risk = await window.SentinelAgentRisk.answer();
       answer = "Hi! I can look up agent risk and session demand.\n\n10-minute agent risk from the synthetic replay\n" + risk +
         "\n\nFor session demand, try “Is GPT likely to surge?”";
-    } else answer = "Choose an agent-risk or session-demand question below, or ask about the forecast for GPT, Claude Sonnet or Claude Opus.";
+    } else answer = "Ask about agent risk or the forecast for GPT, Claude Sonnet or Claude Opus.";
     reply.textContent = answer;
   }
-  $("sw-risk-question").addEventListener("click", () => visitor ? visitorQuestion(window.SentinelAgentRisk.question) : answerRisk());
-  $("sw-demand-question").addEventListener("click", () => visitorQuestion($("sw-demand-question").textContent));
   const normalize = question => question.toLowerCase().replace(/[^a-z0-9 ]/g, "").trim().replace(/\s+/g, " ");
 
   $("sw-ask").addEventListener("submit", async e => {
@@ -518,7 +512,7 @@
       $("sw-q").value = "";
       await answerRisk(); return;
     }
-    if (!chatAvailable) { fail(new Error("Surge chat is unavailable. Select the agent-risk question for the current ranking.")); return; }
+    if (!chatAvailable) { fail(new Error("Surge chat is unavailable.")); return; }
     try { await post("/api/surge/chat", {text}); $("sw-q").value = ""; $("sw-error").hidden = true; poll(); } catch (err) { fail(err); }
   });
   $("sw-feed").addEventListener("toggle", e => {
