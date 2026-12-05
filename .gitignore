@@ -4,7 +4,11 @@
 !.env.example
 .venv/
 __pycache__/
+*.pyc
 .pytest_cache/
 build/
 *.pem
 *.key
+data/raw/
+data/clean/
+data/chdb/

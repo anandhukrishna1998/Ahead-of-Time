@@ -1,2 +1,4 @@
 clickhouse-connect==1.14.0
 pyarrow==24.0.0
+duckdb==2.0.1
+chdb==4.5.1

@@ -76,3 +76,29 @@ python infra/run_dataset.py --region eu-west-3
 ```
 
 Run the normalization test with `python -m unittest tests.test_data`. After preparing a bundle, `python -m tests.verify_bundle --config clickhouse.local.json` verifies row counts, repeat imports, missing coverage and late arrivals against the configured database. The test writes the dataset to the two Sentinel namespaces.
+
+## Real-scale history for forecasting
+
+`sentinel/history/` loads the full AgentLogs `agent_sessions` table (635,886 real Copilot coding-agent sessions,
+May 2025 to September 2026) and 2 of the 505 `agent_session_logs` shards, then builds zero-filled hourly series
+for Timestral. It shares `clickhouse.local.json` with the importer above and writes only its own tables.
+
+```sh
+sentinel/history/download.sh                 # ~470 MB into data/raw/ (git-ignored)
+python -m sentinel.history.prepare           # clean parquet into data/clean/
+python -m sentinel.history.load --local      # optional dry run on embedded ClickHouse (chDB)
+python -m sentinel.history.load              # load into ClickHouse Cloud
+```
+
+| Table | Rows | Grain | Timestamp | Targets |
+| --- | --- | --- | --- | --- |
+| `sentinel.agentlogs_sessions` | 635,886 | one session | `created_at` | `is_failed`, `is_timed_out`, `error_category` |
+| `sentinel.agentlogs_tool_calls` | 158,544 | one tool call | `event_ts` | `flag_network`, `flag_credential_path`, `flag_privilege`, `flag_force_push`, `flag_destructive` |
+| `sentinel.sessions_hourly` | 97,184 | series × hour | `bucket` | **`incidents`** (failed + timed out), `failure_rate`, `rate_limited`, `sessions`, `premium_requests` |
+| `sentinel.tool_calls_daily` | 4,950 | tool category × day | `bucket` | `risky_calls`, `tool_calls` |
+| `sentinel.sessions_hourly_split` | view | | | `split`: `train` until 2026-08-31, `holdout` for September 2026 |
+| `sentinel.forecasts`, `sentinel.agent_outputs` | empty | | | written by the forecasting and agent services |
+
+`series_id` is a model family (`claude-sonnet`, `claude-opus`, `gpt`, `unknown`, …) or `all`. Prompts, user, repository
+and command text are dropped; tool-call arguments are only used to compute the boolean `flag_*` columns.
+The source's content-filter and model-latency fields are empty in this release, so they are not used.
