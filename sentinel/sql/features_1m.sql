@@ -12,7 +12,7 @@ WITH
         SELECT bucket, workload_id, session_id, expects_heartbeat
         FROM roster CROSS JOIN (
             SELECT window_start + toIntervalMinute(number) AS bucket FROM numbers({minutes:UInt32})
-        )
+        ) AS minutes_grid
         WHERE active_from < bucket + INTERVAL 1 MINUTE AND (isNull(active_until) OR active_until > bucket)
     ),
     facts AS (

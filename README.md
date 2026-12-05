@@ -68,11 +68,11 @@ The query uses completed minutes and excludes records delivered after the cutoff
 
 ## AWS execution
 
-The [CloudFormation template](infra/ingestion.yml) runs a one-off CodeBuild job from an AWS CodeCommit mirror of this repository. It prepares the dataset, tests a repeat import and queries against an embedded ClickHouse engine, then writes the verified archive to a private, encrypted S3 bucket under `datasets/<source-commit>/`. The build role can read the specified repository, write the dataset prefix and write build logs. The live importer can run from a machine that has the local connection file and network access to ClickHouse.
+The [CloudFormation template](infra/ingestion.yml) provisions a one-off Fargate job and a private, encrypted S3 bucket. The [launcher](infra/run_dataset.py) archives the current Git commit into the bucket and waits for the task to finish. The task prepares the dataset, tests repeat imports and replay queries against an embedded ClickHouse engine, then writes `datasets/<source-commit>/sentinel-dataset.zip`. Its security group permits outbound HTTPS. The task role can read the source prefix and write the dataset prefix. The live importer uses the local connection file.
 
 ```sh
-aws cloudformation deploy --stack-name sentinel-ingestion --template-file infra/ingestion.yml --capabilities CAPABILITY_IAM --parameter-overrides RepositoryName=sentinel-hackathon
-aws codebuild start-build --project-name sentinel-ingestion
+aws cloudformation deploy --stack-name sentinel-ingestion --template-file infra/ingestion.yml --capabilities CAPABILITY_IAM --parameter-overrides VpcId=YOUR_VPC PublicSubnet=YOUR_PUBLIC_SUBNET --region eu-west-3
+python infra/run_dataset.py --region eu-west-3
 ```
 
 Run the normalization test with `python -m unittest tests.test_data`. After preparing a bundle, `python -m tests.verify_bundle --config clickhouse.local.json` verifies row counts, repeat imports, missing coverage and late arrivals against the configured database. The test writes the dataset to the two Sentinel namespaces.

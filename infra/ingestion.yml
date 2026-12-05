@@ -1,9 +1,10 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: Run Sentinel dataset preparation on demand and retain the verified bundle in private S3.
+Description: Run Sentinel dataset preparation on Fargate and retain the verified bundle in private S3.
 Parameters:
-  RepositoryName:
-    Type: String
-    Default: sentinel-hackathon
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  PublicSubnet:
+    Type: AWS::EC2::Subnet::Id
 Resources:
   Datasets:
     Type: AWS::S3::Bucket
@@ -20,62 +21,118 @@ Resources:
         RestrictPublicBuckets: true
       OwnershipControls:
         Rules: [{ObjectOwnership: BucketOwnerEnforced}]
-  BuildLog:
+  TaskLog:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: !Sub '/aws/codebuild/${AWS::StackName}'
+      LogGroupName: !Sub '/ecs/${AWS::StackName}'
       RetentionInDays: 7
-  BuildRole:
+  Cluster:
+    Type: AWS::ECS::Cluster
+  Outbound:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: HTTPS egress for Sentinel dataset preparation
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+  TaskRole:
     Type: AWS::IAM::Role
     Properties:
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
           - Effect: Allow
-            Principal: {Service: codebuild.amazonaws.com}
+            Principal: {Service: ecs-tasks.amazonaws.com}
             Action: sts:AssumeRole
             Condition:
               StringEquals:
                 aws:SourceAccount: !Ref AWS::AccountId
-              ArnEquals:
-                aws:SourceArn: !Sub 'arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/${AWS::StackName}'
       Policies:
-        - PolicyName: BuildDataset
+        - PolicyName: DatasetObjects
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
               - Effect: Allow
-                Action: codecommit:GitPull
-                Resource: !Sub 'arn:${AWS::Partition}:codecommit:${AWS::Region}:${AWS::AccountId}:${RepositoryName}'
-              - Effect: Allow
-                Action: [logs:CreateLogStream, logs:PutLogEvents]
-                Resource: !GetAtt BuildLog.Arn
+                Action: s3:GetObject
+                Resource: !Sub '${Datasets.Arn}/source/*'
               - Effect: Allow
                 Action: s3:PutObject
                 Resource: !Sub '${Datasets.Arn}/datasets/*'
-  Builder:
-    Type: AWS::CodeBuild::Project
+  ExecutionRole:
+    Type: AWS::IAM::Role
     Properties:
-      Name: !Ref AWS::StackName
-      ServiceRole: !GetAtt BuildRole.Arn
-      Artifacts: {Type: NO_ARTIFACTS}
-      Source:
-        Type: CODECOMMIT
-        Location: !Sub 'https://git-codecommit.${AWS::Region}.${AWS::URLSuffix}/v1/repos/${RepositoryName}'
-        GitCloneDepth: 1
-      SourceVersion: refs/heads/main
-      TimeoutInMinutes: 15
-      Environment:
-        Type: LINUX_CONTAINER
-        ComputeType: BUILD_GENERAL1_SMALL
-        Image: aws/codebuild/standard:7.0
-        EnvironmentVariables:
-          - Name: DATA_BUCKET
-            Value: !Ref Datasets
-      LogsConfig:
-        CloudWatchLogs:
-          Status: ENABLED
-          GroupName: !Ref BuildLog
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ecs-tasks.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: WriteTaskLog
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt TaskLog.Arn
+  DatasetTask:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Ref AWS::StackName
+      RequiresCompatibilities: [FARGATE]
+      Cpu: '1024'
+      Memory: '3072'
+      NetworkMode: awsvpc
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      ContainerDefinitions:
+        - Name: dataset
+          Image: public.ecr.aws/docker/library/python:3.12-slim
+          Essential: true
+          WorkingDirectory: /tmp
+          Environment:
+            - {Name: DATA_BUCKET, Value: !Ref Datasets}
+            - {Name: PIP_DISABLE_PIP_VERSION_CHECK, Value: '1'}
+          EntryPoint: [timeout, 15m, /bin/sh, -ec]
+          Command:
+            - |
+              mkdir -p /tmp/sentinel
+              cd /tmp/sentinel
+              python -m pip install --no-cache-dir boto3==1.44.19
+              python - <<'PY'
+              import os, re, zipfile, boto3
+              revision = os.environ["SOURCE_VERSION"]
+              if not re.fullmatch("[0-9a-f]{40}", revision):
+                  raise ValueError("Invalid source revision")
+              boto3.client("s3").download_file(os.environ["DATA_BUCKET"], f"source/{revision}.zip", "source.zip")
+              with zipfile.ZipFile("source.zip") as archive:
+                  archive.extractall()
+              PY
+              python -m pip install --no-cache-dir -r requirements.txt chdb==4.5.1
+              python -m unittest tests.test_data
+              python -m sentinel prepare
+              python -m tests.verify_bundle
+              python - <<'PY'
+              import os, boto3
+              key = "datasets/" + os.environ["SOURCE_VERSION"] + "/sentinel-dataset.zip"
+              boto3.client("s3").upload_file("build/sentinel-dataset.zip", os.environ["DATA_BUCKET"], key)
+              print("Published " + key)
+              PY
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref TaskLog
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: task
 Outputs:
   DatasetBucket: {Value: !Ref Datasets}
-  BuildProject: {Value: !Ref Builder}
+  TaskCluster: {Value: !Ref Cluster}
+  TaskDefinition: {Value: !Ref DatasetTask}
+  SecurityGroup: {Value: !GetAtt Outbound.GroupId}
+  Subnet: {Value: !Ref PublicSubnet}
