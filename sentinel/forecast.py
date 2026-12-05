@@ -81,7 +81,9 @@ def predict(endpoint, histories, horizons=HORIZONS):
     return values, latency_ms
 
 
-def run(db, endpoint, dataset, scenario, cutoff, lookback=120):
+def run(db, endpoint, dataset, scenario, cutoff, lookback=120, predictor=None):
+    """predictor: optional in-process callable(histories) -> (values, latency_ms), e.g.
+    sentinel.local_timestral.predict. Default: the private HTTPS service at `endpoint`."""
     if cutoff.tzinfo is None or cutoff.second or cutoff.microsecond or not MIN_CONTEXT <= lookback <= MAX_CONTEXT:
         raise ValueError("Use a timezone-aware whole-minute cutoff and 60–180 context minutes")
     cutoff = cutoff.astimezone(timezone.utc)
@@ -104,7 +106,7 @@ def run(db, endpoint, dataset, scenario, cutoff, lookback=120):
     histories = build_series(features(db, dataset, scenario, cutoff, lookback).named_results(), cutoff, lookback)
     if not histories:
         raise ValueError("No active workload has observed target history at this cutoff")
-    values, latency = predict(endpoint, histories)
+    values, latency = predictor(histories) if predictor else predict(endpoint, histories)
     rows = {(workload, target, step):
             [run_id, MODEL, "agent_events", workload, target, cutoff, step, cutoff + step * MINUTE, *q, 1]
             for (workload, target), steps in values.items() for step, q in enumerate(steps, 1)}
