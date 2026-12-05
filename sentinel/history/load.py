@@ -27,11 +27,45 @@ def statements(path: Path) -> list[str]:
     return [s.strip() for s in re.split(r";\s*(?:\n|$)", text) if s.strip()]
 
 
+def read_env(path: Path) -> dict[str, str]:
+    """Parse simple KEY=VALUE lines from a .env file."""
+    values = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            values[key.strip()] = value.strip().strip('"').strip("'")
+    return values
+
+
 class Cloud:
     def __init__(self, config: Path) -> None:
-        from sentinel.storage import connect
+        if config.exists():
+            from sentinel.storage import connect
 
-        self.client = connect(config)
+            self.client = connect(config)
+            return
+        env_path = ROOT / ".env"
+        if not env_path.exists():
+            raise SystemExit(f"No ClickHouse credentials: create {config.name} or .env")
+        import clickhouse_connect
+
+        env = read_env(env_path)
+        host = env["CLICKHOUSE_HOST"].removeprefix("https://").removeprefix("http://").split("/")[0].split(":")[0]
+        port = int(env.get("CLICKHOUSE_PORT") or 8443)
+        # Some networks (e.g. venue Wi-Fi) block 8443; ClickHouse Cloud also serves HTTPS on 443.
+        for attempt in dict.fromkeys([port, 443]):
+            try:
+                self.client = clickhouse_connect.get_client(
+                    host=host, port=attempt, secure=True, verify=True,
+                    username=env.get("CLICKHOUSE_USER") or "default", password=env["CLICKHOUSE_PASSWORD"],
+                    connect_timeout=15, send_receive_timeout=300,
+                )
+                print(f"Connected to ClickHouse Cloud on port {attempt}")
+                return
+            except clickhouse_connect.driver.exceptions.OperationalError:
+                print(f"Port {attempt} unreachable, trying next ...")
+        raise SystemExit("Could not reach ClickHouse Cloud on any port")
 
     def run(self, sql: str) -> None:
         self.client.command(sql)
