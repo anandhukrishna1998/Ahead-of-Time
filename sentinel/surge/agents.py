@@ -32,8 +32,15 @@ from ..orchestrator.scores import (
     score_trace,
 )
 from ..orchestrator.tools import SerialClient, ensure_agent_outputs
-from ..orchestrator.tracing import CostTrackingHandler, langfuse
+from ..orchestrator.tracing import langfuse
 from .data import SERIES, next_alert
+from .evaluation import (
+    ANSWER_GROUNDING,
+    FORECAST_ANSWER_INSTRUCTIONS,
+    SurgeEvaluationHandler,
+    evaluate_forecast_answer,
+    peak_summary,
+)
 
 AGENTS = {
     "operator": ("You (operator)", "worker", None),
@@ -164,11 +171,14 @@ class SurgeAgents:
         def get_surge_outlook(series: str = "") -> str:
             """Latest Timestral-28M forecast for the next 24 hours: per series ('all', 'claude-sonnet',
             'claude-opus', 'gpt') the surge threshold, peak hour with q10/q50/q90, and the hours above the threshold
-            at q50 (surge expected) and q90 (surge possible). Leave series empty for every series."""
+            at q50 (surge expected) and q90 (surge possible). Each series has a peak_summary for quoting in the
+            answer. Leave series empty for every series."""
             if series and not pick(series):
                 return unknown("forecaster", "get_surge_outlook", series)
-            return report("forecaster", "get_surge_outlook", {"series": series or "all series"},
-                          stream.outlook(pick(series)))
+            outlook = stream.outlook(pick(series))
+            for family, row in outlook["series"].items():
+                row["peak_summary"] = peak_summary(family, row)
+            return report("forecaster", "get_surge_outlook", {"series": series or "all series"}, outlook)
 
         @tool
         def get_forecast_revisions(series: str, target_hour: str) -> str:
@@ -363,13 +373,14 @@ class SurgeAgents:
         if kind == "chat":
             self.bus.emit("user_message", "operator", text, to=target)
         self.bus.set_busy(AGENTS[target][0])
-        handler = CostTrackingHandler()
-        origin, _ = self.stream.latest()
-        outlook = self.stream.outlook()
+        forecast = self.stream.latest()
+        origin, _ = forecast
+        forecast_id = self.stream.outlook(forecast=forecast)["forecast_id"]
+        handler = SurgeEvaluationHandler(forecast_id)
         started = time.perf_counter()
         with propagate_attributes(trace_name=f"surge-{kind}", session_id=self.stream.run_id,
                                   tags=["sentinel", "surge", kind],
-                                  metadata={"forecast_origin": origin.isoformat(), "forecast_id": outlook.get("forecast_id"),
+                                  metadata={"forecast_origin": origin.isoformat(), "forecast_id": forecast_id,
                                             "model": MISTRAL_MODEL, "run_id": self.stream.run_id}):
             with self.lf.start_as_current_observation(name=f"surge-{kind}", as_type="agent",
                                                       input={"message": text, "to": target, "kind": kind}) as root:
@@ -391,13 +402,17 @@ class SurgeAgents:
                 latency_s = time.perf_counter() - started
                 usage = {**handler.totals, "cost_usd": round(handler.totals["cost_usd"], 6),
                          "latency_s": round(latency_s, 3)}
-                root.update(output={"answer": answer}, metadata={"usage": usage,
-                                                                  "forecast_id": outlook.get("forecast_id")})
-                score_trace(self.lf, self.trace_id, conversation_scores(
+                evidence = sorted(handler.forecast_evidence)
+                grounding, reason = evaluate_forecast_answer(answer, evidence)
+                root.update(output={"answer": answer, "forecast_evidence": evidence},
+                            metadata={"usage": usage, "forecast_id": forecast_id})
+                scores = conversation_scores(
                     run_cost_usd=usage["cost_usd"],
                     latency_s=latency_s,
                     surge_alert_fired=(kind == "alert"),
-                ))
+                )
+                scores[ANSWER_GROUNDING] = {"value": grounding, "data_type": "CATEGORICAL", "comment": reason}
+                score_trace(self.lf, self.trace_id, scores)
         self.bus.emit("agent_message", target, answer, to="operator", final=True)
         self.memory.append(("Operator" if kind == "chat" else "Stream alert", text))
         self.memory.append((AGENTS[target][0], answer[:1200]))
@@ -439,7 +454,7 @@ FORECASTER_PROMPT = """You are the forecaster in Sentinel Surge. Agent-session d
 streams into ClickHouse and Timestral-28M re-forecasts the next 24 hours every hour (q10/q50/q90) per series:
 'all', 'claude-sonnet', 'claude-opus', 'gpt'. A surge is an hour above the series' threshold (95th percentile of
 history). Use your tools; every number must come from tool output. q50 above threshold = surge expected; only q90
-above = surge possible. Say when, how big, and how sure. Answer in under 150 words."""
+above = surge possible. Say when, how big, and how sure. Answer in under 150 words.""" + "\n" + FORECAST_ANSWER_INSTRUCTIONS
 
 ANALYST_PROMPT = """You are the impact analyst in Sentinel Surge. Use real surge history (rate limits and failures
 rise in surge hours) and the action playbook to say what a forecast surge will break and which action reduces it
@@ -460,4 +475,4 @@ numbers. Pick monitor_only when no surge is forecast. Then answer the operator b
 (when, q50 and q90 against the threshold), the recommended action with its expected effect, what you would do if
 only the median materialises, and that the operator must approve (monitor_only needs no approval). Never invent
 numbers. Never mention prescription or forecast ids; the operator sees the prescription as a card under your answer.
-Write plain short paragraphs or bullets; no headings."""
+Write plain short paragraphs or bullets; no headings.""" + "\n" + FORECAST_ANSWER_INSTRUCTIONS

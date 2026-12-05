@@ -81,9 +81,19 @@ In **Ask the agents**, send `@forecaster What is the current GPT forecast peak?`
 | Trace | Scores |
 | --- | --- |
 | `surge-chat` and `surge-alert` | `run_cost_usd`, `latency_s`, `surge_alert_fired` (`false` for chat and `true` for automatic alerts) |
+| Surge final answer | `forecast_answer_grounding` checks the quoted model family, peak hour, q50, q90, threshold and surge classification against outlook results from the same turn |
+| Surge tool observation | `tool_call_outcome` records `success`, `invalid_input`, `execution_error` or `rejected` on the individual tool observation |
 | Surge prescription validation | `validation_passed`, `evidence_grounded` on the chat or alert that submitted the prescription |
 | `sentinel-run` (batch orchestrator) | `validation_passed`, `evidence_grounded`, `run_cost_usd`, `latency_s` |
 | Surge or batch operator decision | `human_approval` (`approved` or `rejected`) on the originating trace |
+
+`forecast_answer_grounding` reports `grounded` when the quoted peaks match the tool evidence and `ungrounded` when a quoted peak differs or lacks evidence. Forecast prose without a checkable peak line is `unverified`. Answers outside the current outlook check are `not_applicable`.
+
+For a manual qualitative check, run the judge on one completed Surge trace. The command sends the selected request, reply and forecast evidence to the configured Mistral model and writes `surge_answer_helpfulness` to the original trace.
+
+```sh
+uv run python -m sentinel.surge.judge --trace-id TRACE_ID
+```
 
 To test the batch trace, run the orchestrator against the published replay. It prints the Langfuse trace URL. If the run reports `awaiting_approval`, substitute its run ID in the second command.
 
