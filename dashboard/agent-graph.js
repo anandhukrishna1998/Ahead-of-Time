@@ -3,8 +3,8 @@
   "use strict";
 
   const colors = {
-    coordinator: "#83ebc7", analyst: "#a7b3ff", verifier: "#f1b878", worker: "#9bbaca",
-    assignment: "#83ebc7", message: "#f1b878",
+    coordinator: "#faff69", analyst: "#6399ff", verifier: "#c99aff", worker: "#c2c2b9",
+    assignment: "#faff69", message: "#6399ff",
   };
   const ended = new Set(["stopped", "completed", "done", "failed", "error", "finished", "offline"]);
   const active = a => !ended.has(String(a.status).toLowerCase());
@@ -181,7 +181,7 @@
       this.cosYaw = Math.cos(this.yaw); this.sinYaw = Math.sin(this.yaw);
       this.cosPitch = Math.cos(this.pitch); this.sinPitch = Math.sin(this.pitch);
       const background = c.createRadialGradient(w*.53,h*.42,0,w*.5,h*.5,Math.max(w,h)*.70);
-      background.addColorStop(0, "#183642"); background.addColorStop(1, "#0b1c28");
+      background.addColorStop(0, "#282822"); background.addColorStop(1, "#1b1b19");
       c.fillStyle = background; c.fillRect(0,0,w,h);
       this.drawGrid();
 
@@ -196,7 +196,7 @@
         const parent = projected.get(p.a.parent_id);
         if (!parent) continue;
         const selected = this.selected && (p.a.id === this.selected || p.a.parent_id === this.selected);
-        c.strokeStyle = selected ? "#93dccaad" : active(p.a) ? "#78bcb897" : "#7ea5b442";
+        c.strokeStyle = selected ? "#faff69c0" : active(p.a) ? "#b3b0a694" : "#8a88803d";
         c.lineWidth = selected || active(p.a) ? 1.4 : 1;
         this.line(parent,p);
       }
@@ -233,7 +233,7 @@
 
     drawGrid() {
       const c = this.ctx, extent = 1.6;
-      c.strokeStyle = "rgba(132,182,193,.115)"; c.lineWidth = .7;
+      c.strokeStyle = "rgba(184,183,165,.16)"; c.lineWidth = .7;
       for (let i=-4; i<=4; i++) {
         const n = i*.4;
         this.line(this.project([n,-1.05,-extent]),this.project([n,-1.05,extent]));
@@ -252,12 +252,12 @@
         c.fillStyle = halo; this.circle(x,y,r*2.35); c.fill();
       }
       const sphere = c.createRadialGradient(x-r*.32,y-r*.42,r*.04,x+r*.15,y+r*.25,r*1.35);
-      sphere.addColorStop(0,running ? "#eeffff" : "#abc1c8");
-      sphere.addColorStop(.33,running ? color : "#738994"); sphere.addColorStop(1,"#243c48");
+      sphere.addColorStop(0,running ? "#ffffed" : "#b2b1ab");
+      sphere.addColorStop(.33,running ? color : "#7c7b74"); sphere.addColorStop(1,"#32322f");
       c.fillStyle = sphere; this.circle(x,y,r); c.fill();
-      c.strokeStyle = running ? color : color+"75"; c.lineWidth = 1; c.stroke();
+      c.strokeStyle = running ? color : "#99988c94"; c.lineWidth = 1; c.stroke();
       if (!a.parent_id || selected || focus) {
-        c.strokeStyle = selected ? "#ffffff" : focus ? "#dceef3" : color+"9c";
+        c.strokeStyle = selected ? "#ffffff" : focus ? "#eeeee5" : color+"9c";
         c.lineWidth = selected ? 2 : 1;
         this.circle(x,y,r+4); c.stroke();
       }
@@ -278,18 +278,18 @@
         const important = active(p.a) || priority(p)>=8;
         const name = p.a.name || p.a.id;
         const label = name.length>30 ? name.slice(0,29)+"…" : name;
-        c.font = (important ? "600 12px" : "11px") + ' "Segoe UI", system-ui, sans-serif';
+        c.font = (important ? "600 12px" : "11px") + ' "Inter", "Segoe UI", system-ui, sans-serif';
         const w = Math.ceil(c.measureText(label).width)+12, h = 20;
         const positions = [[p.x-w/2,p.y+p.r+7],[p.x-w/2,p.y-p.r-h-6],[p.x+p.r+8,p.y-h/2],[p.x-p.r-w-8,p.y-h/2]];
         const options = positions.map(([x,y])=>({x,y,w,h})).filter(b=>b.x>=2 && b.x+w<=this.width-2 && b.y>=2 && b.y+h<=this.height-2);
         const box = options.find(b=>![...nodes,...occupied].some(o=>overlap(o,b)));
         if (!box) continue;
         occupied.push(box);
-        c.fillStyle = important ? "#10232eed" : "#10232ec4";
+        c.fillStyle = important ? "#232321f5" : "#20201ddc";
         c.beginPath();
-        if (c.roundRect) c.roundRect(box.x,box.y,w,h,4); else c.rect(box.x,box.y,w,h);
+        if (c.roundRect) c.roundRect(box.x,box.y,w,h,2); else c.rect(box.x,box.y,w,h);
         c.fill();
-        c.fillStyle = important ? "#e5f3f5" : "#97adb6";
+        c.fillStyle = important ? "#fafaf3" : "#b4b3a9";
         c.textBaseline = "middle"; c.textAlign = "left"; c.fillText(label,box.x+6,box.y+h*.50);
       }
     }

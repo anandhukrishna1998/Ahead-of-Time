@@ -19,6 +19,20 @@ function element(tag, className = "", content) {
 let snapshot, selectedAgent = "", userWorkload = "", frozenEvents = null;
 let posting = false, online = false, paintedChart = null;
 let agentGraph = null;
+let chartExplorer = null;
+let currentView = "";
+const viewNames = {explorer:"Chart Explorer", agents:"Agent Map", activity:"Event Search", forecast:"Forecasts", review:"Review Queue", overview:"Overview"};
+const narrowScreen = window.matchMedia("(max-width: 760px)");
+const readLocal = (key, fallback) => {
+  try { return JSON.parse(localStorage.getItem("sentinel." + key)) ?? fallback; }
+  catch { return fallback; }
+};
+const writeLocal = (key, value) => {
+  try { localStorage.setItem("sentinel." + key, JSON.stringify(value)); } catch {}
+};
+let savedSearches = readLocal("savedSearches", []);
+savedSearches = Array.isArray(savedSearches) ? savedSearches.filter(s => s && typeof s.query === "string" &&
+  ["all","coordination","results","heartbeat"].includes(s.kind)).slice(0,20) : [];
 const finishedStates = new Set(["stopped", "completed", "done", "failed", "error", "finished", "offline"]);
 const isActive = agent => !finishedStates.has(String(agent.status).toLowerCase());
 const activityGroups = {
@@ -104,12 +118,23 @@ function renderAgents(s) {
 
 function renderEvents() {
   const filter = byId("event-filter").value;
+  const query = byId("event-query").value.trim();
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
   const source = frozenEvents || snapshot?.events || [];
-  const visible = source.filter(e => (!selectedAgent || e.agent_id === selectedAgent || e.data?.to === selectedAgent) && (!activityGroups[filter] || activityGroups[filter].has(e.type)));
+  const visible = source.filter(e => {
+    if (selectedAgent && e.agent_id !== selectedAgent && e.data?.to !== selectedAgent) return false;
+    if (activityGroups[filter] && !activityGroups[filter].has(e.type)) return false;
+    if (!terms.length) return true;
+    const fields = [e.type, pretty(e.type), e.message, e.workload, e.agent_id, e.parent_id, e.data?.to, e.data?.operation, e.id].join(" ").toLowerCase();
+    return terms.every(term => fields.includes(term));
+  });
+  const saved = savedSearches.some(s => s.query === query && s.kind === filter);
+  byId("save-search").disabled = saved || (!query && filter === "all");
+  text("save-search", saved ? "Saved" : "Save search");
   byId("clear-agent").hidden = !selectedAgent;
-  text("stream-scope",selectedAgent ? "Events for " + selectedAgent : "Events from the running agents");
+  text("stream-scope", visible.length + " of " + source.length + " recent events" + (selectedAgent ? " · " + selectedAgent : ""));
   const list = document.createDocumentFragment();
-  for (const e of visible.slice(0,65)) {
+  for (const e of visible) {
     const li = element("li","event");
     const body = element("div");
     const kind = element("span","event-kind",capital(e.type));
@@ -118,7 +143,7 @@ function renderEvents() {
     li.append(element("time","",time(e.ts)),body);
     list.append(li);
   }
-  if (!list.childElementCount) list.append(element("li","empty","Waiting for matching events."));
+  if (!list.childElementCount) list.append(element("li","empty",source.length ? "No events match these filters." : "Waiting for events."));
   byId("events").replaceChildren(list);
 }
 
@@ -210,15 +235,15 @@ function drawChart() {
   const left = 43, right = w-10, top = 14, bottom = h-26;
   const x = t => left+(right-left)*(t-minTime)/(maxTime-minTime);
   const y = v => bottom-(bottom-top)*(v-min)/(max-min);
-  ctx.font = "11px Segoe UI, sans-serif"; ctx.fillStyle = "#586a73"; ctx.textAlign = "right";
+  ctx.font = "11px Consolas, monospace"; ctx.fillStyle = "#b0b0a7"; ctx.textAlign = "right";
   for (let i=0;i<4;i++) {
     const value = min+(max-min)*i/3, py = y(value);
     ctx.fillText(measurement(value,target),left-6,py+3);
-    ctx.strokeStyle = "#e3e9ec"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(left,py); ctx.lineTo(right,py); ctx.stroke();
+    ctx.strokeStyle = "#3e3e3a"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(left,py); ctx.lineTo(right,py); ctx.stroke();
   }
   const bounds = projected.filter(p => finite(p.lo) && finite(p.hi));
   if (bounds.length>1) {
-    ctx.fillStyle = "#cbeee1"; ctx.beginPath();
+    ctx.fillStyle = "rgba(251,204,62,.14)"; ctx.beginPath();
     bounds.forEach((p,i) => {if (i===0) ctx.moveTo(x(p.x),y(p.hi)); else ctx.lineTo(x(p.x),y(p.hi));});
     for (const p of bounds.slice().reverse()) ctx.lineTo(x(p.x),y(p.lo));
     ctx.closePath(); ctx.fill();
@@ -238,8 +263,8 @@ function drawChart() {
       ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x(point.x),y(point.y),1.65,0,2*Math.PI); ctx.fill();
     }
   }
-  line(history,"#1d4054",[]); line(projected,"#008877",[5,4]);
-  ctx.fillStyle = "#586a73";
+  line(history,"#6399ff",[]); line(projected,"#f5c549",[5,4]);
+  ctx.fillStyle = "#b0b0a7";
   ctx.textAlign = "left"; ctx.fillText(time(minTime).slice(0,5)+" UTC",left,bottom+18);
   ctx.textAlign = "right"; ctx.fillText(time(maxTime).slice(0,5)+" UTC",right,bottom+18);
 }
@@ -288,10 +313,13 @@ function render(s) {
   const pending = store.pending > 0 ? numberFormat.format(store.pending) + " awaiting delivery" : "";
   text("storage",[capital(store.status),store.detail,pending].filter(Boolean).join(" · ") || "Waiting for storage status.");
   renderAgents(s); renderEvents(); renderForecast(s); renderReview(s);
+  if (currentView === "explorer") chartExplorer?.update(s);
+  if (currentView === "overview") renderWorkloads(s);
 }
 
 function connection(available) {
   online = available;
+  chartExplorer?.setOnline(available);
   byId("connection").className = "connection " + (online ? "live" : "offline");
   byId("connection").lastElementChild.textContent = online ? "Connected" : "Offline";
   byId("network-warning").hidden = online;
@@ -339,6 +367,139 @@ function showAgentView(graphVisible) {
   byId("list-view").setAttribute("aria-pressed", String(!graphVisible));
   if (snapshot) renderAgents(snapshot);
 }
+
+function renderWorkloads(s) {
+  const latest = new Map(s.minutes.map(row => [row.workload_id, row]));
+  const rows = [...latest.values()].sort((a,b) => a.workload_id.localeCompare(b.workload_id)).map(row => {
+    const tr = element("tr"), name = element("td"), link = element("a", "", capital(row.workload_id));
+    link.href = "#forecast";
+    link.dataset.workload = row.workload_id;
+    name.append(link);
+    tr.append(name, element("td", "", time(row.bucket).slice(0,5)), ...["tool_calls","review_items","audit_coverage"].map(
+      key => element("td", "", measurement(row[key], key))));
+    return tr;
+  });
+  if (!rows.length) {
+    const tr = element("tr"), td = element("td","empty","Waiting for the first completed minute.");
+    td.colSpan = 5; tr.append(td); rows.push(tr);
+  }
+  byId("workload-rows").replaceChildren(...rows);
+}
+
+function renderSavedSearches() {
+  const list = byId("saved-list");
+  if (!savedSearches.length) {
+    list.replaceChildren(element("p","saved-empty","Save a filter from Event Search to reuse it here."));
+    return;
+  }
+  list.replaceChildren(...savedSearches.map((item, index) => {
+    const row = element("div","saved-item");
+    const label = [item.query, item.kind !== "all" && capital(item.kind)].filter(Boolean).join(" · ");
+    const open = element("button","saved-open",label), remove = element("button","saved-remove","×");
+    open.type = remove.type = "button";
+    open.title = label;
+    open.dataset.saved = String(index);
+    remove.dataset.remove = String(index);
+    remove.setAttribute("aria-label", "Remove saved search " + label);
+    row.append(open,remove);
+    return row;
+  }));
+}
+
+function mobileMenu(open, restoreFocus=false) {
+  document.body.classList.toggle("sidebar-open", open);
+  byId("sidebar").inert = narrowScreen.matches && !open;
+  document.querySelector(".main-shell").inert = narrowScreen.matches && open;
+  byId("nav-backdrop").hidden = !open;
+  byId("mobile-menu").setAttribute("aria-expanded", String(open));
+  if (open) byId("sidebar").querySelector("a[aria-current=page]")?.focus();
+  if (restoreFocus) byId("mobile-menu").focus();
+}
+
+function sidebarWidth(collapsed) {
+  byId("app-shell").dataset.collapsed = String(collapsed);
+  const button = byId("sidebar-toggle");
+  const label = narrowScreen.matches ? "Close navigation" : collapsed ? "Expand navigation" : "Collapse navigation";
+  button.title = label;
+  button.setAttribute("aria-label",label);
+  button.setAttribute("aria-expanded",String(!collapsed));
+}
+
+function showView() {
+  const hash = location.hash.slice(1);
+  currentView = Object.hasOwn(viewNames, hash) ? hash : "explorer";
+  for (const section of document.querySelectorAll("main > .view")) section.hidden = section.id !== currentView;
+  for (const link of document.querySelectorAll("#sidebar-nav a.nav-link")) {
+    if (link.hash === "#" + currentView) link.setAttribute("aria-current","page");
+    else link.removeAttribute("aria-current");
+  }
+  const slot = byId(currentView === "agents" ? "agent-stream-slot" : "activity-slot");
+  if (slot !== byId("activity-panel").parentElement) slot.append(byId("activity-panel"));
+  text("current-view", viewNames[currentView]);
+  document.title = viewNames[currentView] + " · Sentinel";
+  mobileMenu(false);
+  if (snapshot) {
+    if (currentView === "overview") renderWorkloads(snapshot);
+    if (currentView === "explorer") chartExplorer?.update(snapshot);
+    if (currentView === "forecast") renderForecast(snapshot);
+  }
+  window.scrollTo(0,0);
+}
+
+byId("workload-rows").addEventListener("click",event => {
+  const link = event.target.closest("a[data-workload]");
+  if (link) userWorkload = link.dataset.workload;
+});
+byId("event-query").maxLength = 180;
+byId("event-query").addEventListener("input", renderEvents);
+byId("save-search").addEventListener("click", () => {
+  const entry = {query:byId("event-query").value.trim(), kind:byId("event-filter").value};
+  savedSearches = [entry, ...savedSearches.filter(s => s.query !== entry.query || s.kind !== entry.kind)].slice(0,20);
+  writeLocal("savedSearches",savedSearches); renderSavedSearches(); renderEvents();
+});
+byId("saved-list").addEventListener("click",event => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  if (button.dataset.remove !== undefined) {
+    savedSearches.splice(Number(button.dataset.remove),1);
+    writeLocal("savedSearches",savedSearches); renderSavedSearches(); renderEvents();
+    return;
+  }
+  const item = savedSearches[Number(button.dataset.saved)];
+  if (!item) return;
+  byId("event-query").value = item.query; byId("event-filter").value = item.kind;
+  selectAgent(""); location.hash = "activity"; mobileMenu(false);
+});
+byId("mobile-menu").addEventListener("click", () => mobileMenu(!document.body.classList.contains("sidebar-open")));
+byId("nav-backdrop").addEventListener("click", () => mobileMenu(false,true));
+document.addEventListener("keydown",event => {
+  if (!document.body.classList.contains("sidebar-open")) return;
+  if (event.key === "Escape") { mobileMenu(false,true); return; }
+  if (event.key !== "Tab") return;
+  const links = [...byId("sidebar").querySelectorAll("a[href],button:not(:disabled),summary")].filter(el => el.checkVisibility ? el.checkVisibility() : el.offsetWidth > 0);
+  const first = links[0], last = links.at(-1);
+  if (event.shiftKey && document.activeElement === first) {event.preventDefault(); last?.focus();}
+  else if (!event.shiftKey && document.activeElement === last) {event.preventDefault(); first?.focus();}
+});
+byId("sidebar-toggle").addEventListener("click", () => {
+  if (narrowScreen.matches) { mobileMenu(false,true); return; }
+  const collapsed = byId("app-shell").dataset.collapsed !== "true";
+  writeLocal("sidebarCollapsed", collapsed); sidebarWidth(collapsed);
+});
+byId("sidebar-nav").addEventListener("click", event => {
+  if (event.target.closest("a.nav-link")) mobileMenu(false);
+});
+narrowScreen.addEventListener("change", () => {mobileMenu(false); sidebarWidth(readLocal("sidebarCollapsed",false));});
+sidebarWidth(readLocal("sidebarCollapsed",false));
+renderSavedSearches();
+try {
+  chartExplorer = new window.ChartExplorer(byId("chart-explorer"));
+} catch (error) {
+  byId("chart-explorer").replaceChildren(element("p","notice","Chart Explorer could not load. Reload this page to reconnect the chart controls."));
+  console.error("Chart Explorer initialization failed.", error);
+}
+window.addEventListener("hashchange", showView);
+showView();
 
 try {
   if (window.AgentGraph) agentGraph = new window.AgentGraph(byId("agent-graph"), {onSelect: selectAgent});

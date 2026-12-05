@@ -3,34 +3,67 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
-  <title>Sentinel · Live operations</title>
+  <meta name="color-scheme" content="dark">
+  <title>Chart Explorer · Sentinel</title>
   <link rel="stylesheet" href="/live.css">
   <script defer src="/agent-graph.js"></script>
+  <script defer src="/explorer.js"></script>
   <script defer src="/live.js"></script>
 </head>
 <body>
-  <header class="masthead">
-    <div class="topbar">
-      <a class="brand" href="#overview" aria-label="Sentinel overview"><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span>Sentinel</a>
-      <nav aria-label="Sections"><a href="#agents">Agents</a><a href="#forecast">Forecast</a><a href="#review">Review</a></nav>
-      <span class="connection" id="connection" role="status"><i class="light"></i><span>Connecting</span></span>
+  <svg class="icon-sprite" width="0" height="0" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg"><defs>
+    <symbol id="i-panel" viewBox="0 0 24 24"><path d="M4 4v16m15-8H8m5-5-5 5 5 5"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3h12l3 3v15H4V3Zm2 0v6h9V3M8 21v-7h8v7"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v17h18M6 15l4-7 5 4 5-7"/><circle cx="10" cy="8" r="1.5"/><circle cx="15" cy="12" r="1.5"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/><path d="M12 7.5v4M5 16v-4h14v4"/></symbol>
+    <symbol id="i-dashboard" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+    <symbol id="i-forecast" viewBox="0 0 24 24"><path d="M3 18h18M3 15l5-7 4 4m1-1 2-2m2-2 3-3"/></symbol>
+    <symbol id="i-review" viewBox="0 0 24 24"><path d="M6 3h12v18H5V3Zm3 9 2 2 4-5M9 17h6"/></symbol>
+  </defs></svg>
+  <div id="app-shell" data-collapsed="false">
+  <aside class="sidebar" id="sidebar" aria-label="Workspace navigation">
+    <div class="sidebar-head">
+      <a class="brand" href="#explorer" aria-label="Sentinel Chart Explorer"><svg class="brand-mark" width="27" height="30" aria-hidden="true" viewBox="0 0 27 30" fill="currentColor"><path d="M1 4h3v22H1zm6 0h3v22H7zm6 0h3v22h-3zm6 0h3v22h-3zm6 9h2v5h-2z"/></svg><span class="brand-text">Sentinel</span></a>
+      <button class="icon-button" id="sidebar-toggle" title="Collapse navigation" aria-label="Collapse navigation" aria-expanded="true" aria-controls="sidebar-nav"><svg class="nav-icon" aria-hidden="true"><use href="#i-panel"/></svg></button>
     </div>
+    <nav id="sidebar-nav" class="side-nav" aria-label="Main navigation">
+      <a class="nav-link" href="#activity" title="Event Search"><svg class="nav-icon" aria-hidden="true"><use href="#i-search"/></svg><span class="nav-label">Event Search</span></a>
+      <details class="saved-searches"><summary class="nav-link" title="Saved Searches"><svg class="nav-icon" aria-hidden="true"><use href="#i-save"/></svg><span class="nav-label">Saved Searches</span></summary><div id="saved-list" class="saved-list"></div></details>
+      <a class="nav-link" href="#explorer" title="Chart Explorer" aria-current="page"><svg class="nav-icon" aria-hidden="true"><use href="#i-chart"/></svg><span class="nav-label">Chart Explorer</span></a>
+      <a class="nav-link" href="#agents" title="Agent Map"><svg class="nav-icon" aria-hidden="true"><use href="#i-map"/></svg><span class="nav-label">Agent Map</span></a>
+      <a class="nav-link" href="#forecast" title="Forecasts"><svg class="nav-icon" aria-hidden="true"><use href="#i-forecast"/></svg><span class="nav-label">Forecasts</span></a>
+      <a class="nav-link" href="#review" title="Review Queue"><svg class="nav-icon" aria-hidden="true"><use href="#i-review"/></svg><span class="nav-label">Review Queue</span></a>
+      <a class="nav-link" href="#overview" title="Overview"><svg class="nav-icon" aria-hidden="true"><use href="#i-dashboard"/></svg><span class="nav-label">Overview</span></a>
+    </nav>
+    <div class="sidebar-bottom"><div class="workspace-identity"><strong aria-hidden="true">S</strong><span>Sentinel workspace</span></div></div>
+  </aside>
+  <button class="mobile-backdrop" id="nav-backdrop" hidden aria-label="Close navigation" tabindex="-1"></button>
+  <div class="main-shell">
+  <header class="topbar">
+    <button class="icon-button mobile-menu" id="mobile-menu" title="Open navigation" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar"><svg class="nav-icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
+    <div class="breadcrumb"><span>Workspace</span><span aria-hidden="true">/</span><strong id="current-view">Chart Explorer</strong></div>
+    <div class="topbar-meta"><time id="clock" title="Last update in UTC">—</time><small>UTC</small><span class="connection" id="connection" role="status"><i class="light"></i><span>Connecting</span></span></div>
   </header>
-  <main id="overview">
-    <div class="intro">
-      <div><h1>Live operations</h1><p id="run-source">Connecting to the agent runtime…</p></div>
-      <div class="clock"><small>Last update · UTC</small><time id="clock">—</time></div>
-    </div>
+  <main class="main-content">
     <aside id="network-warning" class="notice" role="status" hidden></aside>
+    <section id="explorer" class="view" aria-label="Chart Explorer"><div id="chart-explorer"></div></section>
+    <section id="overview" class="view" aria-labelledby="overview-title" hidden>
+    <div class="view-heading"><h1 id="overview-title">Overview</h1><p id="run-source">Connecting to the agent runtime…</p></div>
     <div class="metrics" aria-label="Runtime metrics">
       <div><span class="metric-label">Active agents</span><strong id="active-count">—</strong></div>
       <div><span class="metric-label">Latest event</span><strong id="event-count">—</strong></div>
       <div><span class="metric-label">Observed workloads</span><strong id="workload-count">—</strong></div>
       <div><span class="metric-label">Review decision</span><strong class="metric-word" id="review-status">—</strong></div>
     </div>
+    <div class="panel"><div class="panel-head"><h2>Latest workload measurements</h2></div>
+      <div class="table-wrap workload-table"><table><thead><tr><th>Workload</th><th>Minute · UTC</th><th>Tool calls</th><th>Review items</th><th>Audit coverage</th></tr></thead><tbody id="workload-rows"></tbody></table></div></div>
+    </section>
 
-    <div class="workspace" id="agents">
+    <section class="view" id="agents" aria-labelledby="map-title" hidden>
+      <div class="view-heading"><h1 id="map-title">Agent Map</h1></div>
+      <div class="workspace">
       <section class="panel agent-panel" aria-labelledby="agents-title">
         <div class="panel-head"><div><h2 id="agents-title">Agent coordination</h2><p id="agent-count">Waiting for agents</p></div>
           <div class="view-switch" role="group" aria-label="Agent view">
@@ -57,15 +90,20 @@
         <div id="agent-map" class="agent-map"><p class="dark-empty">Waiting for the first agent.</p></div>
         <p id="graph-selection" class="graph-selection" hidden></p>
       </section>
-      <section class="panel activity" aria-labelledby="activity-title">
+      <div id="agent-stream-slot"></div>
+      </div>
+    </section>
+    <section id="activity" class="view" aria-labelledby="search-title" hidden>
+      <div class="view-heading"><h1 id="search-title">Event Search</h1></div>
+      <div id="activity-slot"><section id="activity-panel" class="panel activity" aria-labelledby="activity-title">
         <div class="panel-head"><div><h2 id="activity-title">Activity stream</h2><p id="stream-scope">Events from the running agents</p></div>
           <button type="button" class="quiet" id="pause-feed" aria-pressed="false">Pause</button></div>
-        <div class="stream-tools"><label for="event-filter">Show</label><select id="event-filter"><option value="all">All events</option><option value="coordination">Coordination</option><option value="results">Task results</option><option value="heartbeat">Heartbeats</option></select><button type="button" class="clear" id="clear-agent" hidden>Clear agent filter</button></div>
+        <div class="stream-tools"><input type="search" id="event-query" placeholder="Search events, agents, workloads…" aria-label="Search recent events"><select id="event-filter" aria-label="Event type"><option value="all">All events</option><option value="coordination">Coordination</option><option value="results">Task results</option><option value="heartbeat">Heartbeats</option></select><button type="button" id="save-search" class="quiet" disabled>Save search</button><button type="button" class="clear" id="clear-agent" hidden>Clear agent filter</button></div>
         <ol class="events" id="events"><li class="empty">Waiting for events.</li></ol>
-      </section>
-    </div>
+      </section></div>
+    </section>
 
-    <section class="panel forecast" id="forecast" aria-labelledby="forecast-title">
+    <section class="view panel forecast" id="forecast" aria-labelledby="forecast-title" hidden>
       <div class="panel-head"><div><h2 id="forecast-title">Workload forecast</h2><p id="forecast-detail">Waiting for completed minutes.</p></div>
         <div class="selects"><label>Workload<select id="workload-select" disabled></select></label><label>Signal<select id="target-select"><option value="review_items">Source records needing review</option><option value="tool_calls">Live tool calls</option><option value="flagged_sessions">Workers with blocked operations</option><option value="policy_alert_rate">Denied per 100 live calls</option><option value="audit_coverage">Live audit coverage</option></select></label></div>
       </div>
@@ -87,7 +125,7 @@
       <details class="measurements"><summary>Observed minute summaries</summary><div class="table-wrap"><table><thead><tr><th>Minute start · UTC</th><th>Source review items</th><th>Live tool calls</th><th>Workers blocked</th><th>Denied per 100 live calls</th><th>Live audit coverage</th></tr></thead><tbody id="minute-rows"></tbody></table></div></details>
     </section>
 
-    <section class="panel review" id="review" aria-labelledby="review-title">
+    <section class="view panel review" id="review" aria-labelledby="review-title" hidden>
       <div class="panel-head"><div><h2 id="review-title">Prescription &amp; review</h2><p id="prescription-meta">Waiting for a recommendation.</p></div><span id="decision-state" class="count" hidden></span></div>
       <div class="review-content"><div><h3 id="proposal-title">Waiting for evidence</h3><p id="proposal-reason">Recommendations will appear here as the runtime gathers evidence.</p><ul id="evidence"></ul></div>
       <div class="decision-controls" id="decision-controls" hidden><p id="approval-effect"></p><div><button type="button" class="primary" data-decision="approve">Approve</button><button type="button" class="quiet" data-decision="reject">Reject</button></div></div></div>
@@ -96,5 +134,6 @@
     </section>
     <footer><span><i class="light"></i><span id="storage">Checking telemetry storage…</span></span><span>All times in UTC</span></footer>
   </main>
+  </div></div>
 </body>
 </html>
