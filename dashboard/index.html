@@ -10,6 +10,7 @@
   <script defer src="/agent-graph.js"></script>
   <script defer src="/explorer.js"></script>
   <script defer src="/live.js"></script>
+  <script defer src="/risk.js"></script>
   <script defer src="/surge-widget.js"></script>
 </head>
 <body>
@@ -49,6 +50,20 @@
     <section id="predictions" class="view" aria-labelledby="predictions-title">
       <div class="view-heading"><h1 id="predictions-title">Predictions</h1></div>
       <div class="prediction-grid">
+        <article class="panel prediction-card" aria-labelledby="risk-question">
+          <div class="prediction-cap"><span>Agent risk</span><span>10 min</span></div>
+          <h2 id="risk-question">Which agent is at elevated risk of attempting an unauthorized action in the next 10 minutes?</h2>
+          <div id="risk-summary"><p class="prediction-note">Loading agent telemetry…</p></div>
+          <p class="prediction-note risk-target">The estimate covers policy-denied tool calls. Intent requires human review.</p>
+          <details class="risk-inspect"><summary>Inspect a replay minute</summary>
+            <form id="risk-window"><label for="risk-minute">Cutoff · UTC<input id="risk-minute" type="datetime-local" step="60" required disabled></label>
+              <button type="submit" class="quiet" id="risk-pin" disabled>Inspect</button>
+            </form>
+            <button type="button" class="clear" id="risk-example" hidden>Inspect an archived warning</button>
+          </details>
+          <p class="prediction-foot" id="risk-clock">Synthetic security replay · waiting for the cutoff.</p>
+          <button type="button" class="quiet risk-follow" id="risk-follow" hidden>Follow current replay</button>
+        </article>
         <article class="panel prediction-card" aria-labelledby="demand-title">
           <div class="prediction-cap"><span>Session demand</span><span>24 h</span></div>
           <div class="demand-heading"><h2 id="demand-title">Hourly session surge</h2><select id="demand-family" aria-label="Session surge model family" disabled><option value="all">All model families</option></select></div>
@@ -57,6 +72,15 @@
           <div class="prediction-foot"><span id="demand-clock">AgentLogs session replay</span><a href="#surge">Surge details ↗</a></div>
         </article>
       </div>
+      <section class="panel risk-ranking" aria-labelledby="ranking-title">
+        <div class="panel-head"><div><h2 id="ranking-title">Agent risk ranking</h2><p id="ranking-scope">Pseudonymous agents in the security telemetry replay</p></div></div>
+        <p id="ranking-empty" class="prediction-note">Loading the next 10-minute window…</p>
+        <div id="ranking-table" class="table-wrap" tabindex="0" role="region" aria-label="Ranked agents" hidden><table>
+          <thead><tr><th scope="col">Agent / workload</th><th scope="col">10-minute risk</th><th scope="col">Assessment</th><th scope="col">Telemetry evidence</th><th scope="col">Coverage</th></tr></thead>
+          <tbody id="risk-rows"></tbody>
+        </table></div>
+        <details class="risk-method"><summary>Data, method and validation</summary><div id="risk-method"><p>Waiting for the risk model.</p></div></details>
+      </section>
     </section>
     <section id="explorer" class="view" aria-label="Chart Explorer" hidden><div id="chart-explorer"></div></section>
 

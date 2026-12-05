@@ -1,7 +1,8 @@
 # Sentinel (Ahead-of-Time)
 
-Sentinel helps teams decide what to review and when to prepare for a surge in coding-agent activity. It replays public AgentLogs data and synthetic agent telemetry, stores observations in ClickHouse, and uses Timestral-28M to forecast session demand from data available at the cutoff.
+Sentinel helps teams decide what to review and when to prepare for a surge in coding-agent activity. It replays public AgentLogs data and synthetic agent telemetry, stores observations in ClickHouse, and uses Timestral-28M to forecast session demand and review workload from data available at the cutoff.
 
+- **Agent risk.** Rank agents by the estimated chance of a policy-denied tool call in the next 10 replay minutes. The estimate uses verified activity, peer signals and, on AWS, a workload-level Timestral forecast. The risk evaluation uses simulated agents. [Risk method and results](docs/AGENT_RISK.md)
 - **Session demand.** See which model families may surge in the next 24 hours. A surge is demand above the family's training-period 95th percentile. Expanded charts cover 48 hours and show the median and the q10–q90 forecast band. The backtest compares Timestral with simple baselines on held-out AgentLogs data.
 - **Human review.** Inspect demo worker activity and upcoming review workload. In the full local Surge console, Mistral Large 4 agents use LangChain tools to explain forecasts and compare responses. A validator checks each proposal, the operator decides whether to approve it for the replay, and Langfuse records the answer, tool calls and scores.
 
@@ -112,12 +113,13 @@ aws cloudformation deploy --stack-name sentinel-timestral --template-file infra/
 uv run --locked --extra services python -m infra.deploy_timestral --profile PROFILE --region eu-west-3
 ```
 
-### Deploy live console on AWS
+### Mistral and Langfuse on AWS
 
-Configure ClickHouse access for the EC2 console. The local `--surge` workflow above is the entry point for Mistral agent chat and replay approvals.
+Configure ClickHouse access and Langfuse risk tracing for the EC2 console. The local `--surge` workflow above is the entry point for Mistral agent chat and replay approvals.
 
 ```sh
 uv run --locked --extra services python -m infra.configure_live --profile PROFILE --region eu-west-3
+uv run --locked --extra services python -m infra.configure_risk_observability --env-file .env --profile PROFILE --region eu-west-3
 uv run --locked --extra services python -m infra.deploy_live --profile PROFILE --region eu-west-3
 uv run --locked --extra services python -m infra.open_live --profile PROFILE --region eu-west-3
 ```

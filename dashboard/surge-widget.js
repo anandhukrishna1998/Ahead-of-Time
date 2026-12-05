@@ -41,12 +41,13 @@
   chat.id = "sw-chat"; chat.className = "sw-chat"; chat.hidden = true;
   chat.setAttribute("aria-labelledby", "sw-chat-title");
   chat.innerHTML = `
-    <div class="sw-chat-head"><div><h2 id="sw-chat-title">Ask the agents</h2><p id="sw-chat-status">Session demand forecasts</p></div>
+    <div class="sw-chat-head"><div><h2 id="sw-chat-title">Ask the agents</h2><p id="sw-chat-status">Agent risk and session demand</p></div>
       <button type="button" class="icon-button" id="sw-chat-close" aria-label="Close chat">✕</button></div>
     <ol id="sw-feed" class="sw-feed" aria-live="polite"></ol>
+    <p id="sw-risk-answer" role="status" hidden></p>
     <form id="sw-ask" class="sw-ask">
       <label class="sr-only" for="sw-q">Question</label>
-      <input id="sw-q" maxlength="1000" placeholder="Ask about session demand or surge risk">
+      <input id="sw-q" maxlength="1000" placeholder="Ask about agent risk or session demand">
       <button type="submit" class="primary">Ask</button>
     </form>
     <p id="sw-error" class="sw-error" role="alert" hidden></p>`;
@@ -64,6 +65,7 @@
     toggle.textContent = $("sw-chat-title").textContent = $("sw-rx-chat").textContent = "Ask about forecasts";
     $("sw-chat-status").textContent = "Rule-based answers from the published forecasts";
     $("sw-rx-title").textContent = "Capacity guidance";
+    $("sw-risk-answer").hidden = true;
     $("sw-feed").replaceChildren();
   }
   document.addEventListener("sentinel-public", publicMode);
@@ -221,7 +223,7 @@
     $("sw-prescription-mode").textContent = visitor ? "Suggested operator checks from the current forecast." : canDecide ? "Agent proposals require operator approval." : "This session serves forecasts only.";
     const busy = d.busy ? d.busy.split(" · ")[0] + " is working…" : "";
     $("sw-status").textContent = `AgentLogs replay · ${when(d.clock)} UTC · ${busy || (d.status === "finished" ? "finished" : d.paused ? "paused" : "running")}`;
-    $("sw-chat-status").textContent = visitor ? "Rule-based answers from the published forecasts" : busy || (chatAvailable ? "Orchestrator, forecaster and impact analyst" : "Surge chat is offline");
+    $("sw-chat-status").textContent = visitor ? "Rule-based answers from the published forecasts" : busy || (chatAvailable ? "Orchestrator, forecaster and impact analyst" : "Agent risk lookup available · Surge chat is offline");
 
     $("sw-cards").innerHTML = Object.entries(d.outlook.series).map(([id, o]) => {
       const state = o.surge_expected ? "surge" : o.surge_possible ? "possible" : "normal";
@@ -239,7 +241,7 @@
       return;
     }
     const box = $("sw-feed"), atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
-    box.innerHTML = conversation(d) || (chatAvailable ? `<li class="dark-empty">Ask a question about session demand.</li>` : "");
+    box.innerHTML = conversation(d) || (chatAvailable ? `<li class="dark-empty">Ask a question about agent risk or session demand.</li>` : "");
     if (atBottom) box.scrollTop = box.scrollHeight;
 
     $("sw-rx").innerHTML = d.prescriptions.slice(0, 4).map(p => `<li class="sw-rx-item">${recommendation(p)}</li>`).join("")
@@ -256,7 +258,7 @@
     $("sw-offline").textContent = message;
     $("sw-offline").hidden = false; $("sw-body").hidden = true;
     $("sw-status").textContent = state;
-    $("sw-chat-status").textContent = "Session forecast unavailable";
+    $("sw-chat-status").textContent = visitor ? "Risk lookup available · Session forecast unavailable" : "Agent risk lookup available · Surge chat is offline";
     if (data.validation) renderValidation(data);
     if (!visitor) $("sw-feed").replaceChildren();
   }
@@ -462,6 +464,12 @@
     return data;
   }
   const fail = err => { $("sw-error").textContent = err.message; $("sw-error").hidden = false; };
+  async function answerRisk() {
+    const answer = $("sw-risk-answer");
+    answer.hidden = false; answer.textContent = "Looking up the current risk window…";
+    $("sw-error").hidden = true;
+    answer.textContent = await window.SentinelAgentRisk.answer();
+  }
   function visitorMessage(role, text) {
     const item = document.createElement("li"), who = document.createElement("span"), body = document.createElement("span");
     item.className = "sw-ev " + (role === "You" ? "user" : "final");
@@ -478,11 +486,16 @@
     $("sw-error").hidden = true;
     visitorMessage("You", question);
     const reply = visitorMessage("Forecast lookup", "Looking up the forecast…");
+    const id = question.match(/\bagent_[a-z0-9_]+\b/i)?.[0].toLowerCase();
     let answer;
-    if (/\b(surge|demand|sessions?|capacity|prescri\w*|recommend\w*|peak|forecast|threshold|quota|headroom|gpt|claude|sonnet|opus|families)\b/i.test(question)) answer = visitorDemand(question);
+    if (id || /unauthori[sz]ed|malicious|rogue|\bpolicy\b|\bdeni(ed|al|als)\b/i.test(question)) answer = await window.SentinelAgentRisk.answer(id);
+    else if (/\b(surge|demand|sessions?|capacity|prescri\w*|recommend\w*|peak|forecast|threshold|quota|headroom|gpt|claude|sonnet|opus|families)\b/i.test(question)) answer = visitorDemand(question);
+    else if (/\brisk\b|\belevated\b/i.test(question)) answer = await window.SentinelAgentRisk.answer();
     else if (/^(?:(?:hi|hello|hey)(?: there)?|good (?:morning|afternoon|evening)|help|what can you do)$/.test(normalize(question))) {
-      answer = "Hi! I can look up session demand and surge forecasts.\n\nTry asking “Is GPT likely to surge?” or “Which model families could see a surge?”";
-    } else answer = "Ask about the forecast for GPT, Claude Sonnet, Claude Opus, or all families.";
+      const risk = await window.SentinelAgentRisk.answer();
+      answer = "Hi! I can look up agent risk and session demand.\n\n10-minute agent risk from the synthetic replay\n" + risk +
+        "\n\nFor session demand, try “Is GPT likely to surge?”";
+    } else answer = "Ask about agent risk or the forecast for GPT, Claude Sonnet or Claude Opus.";
     reply.textContent = answer;
   }
   const normalize = question => question.toLowerCase().replace(/[^a-z0-9 ]/g, "").trim().replace(/\s+/g, " ");
@@ -494,6 +507,10 @@
     if (visitor) {
       $("sw-q").value = "";
       await visitorQuestion(text); return;
+    }
+    if (normalize(text) === normalize(window.SentinelAgentRisk.question)) {
+      $("sw-q").value = "";
+      await answerRisk(); return;
     }
     if (!chatAvailable) { fail(new Error("Surge chat is unavailable.")); return; }
     try { await post("/api/surge/chat", {text}); $("sw-q").value = ""; $("sw-error").hidden = true; poll(); } catch (err) { fail(err); }

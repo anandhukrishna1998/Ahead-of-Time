@@ -6,6 +6,8 @@ import ipaddress
 import json
 import os
 import re
+from datetime import datetime, timezone
+from urllib.parse import parse_qsl, urlencode
 
 
 HTML = "text/html; charset=utf-8"
@@ -14,14 +16,15 @@ CSS = "text/css; charset=utf-8"
 JSON = "application/json; charset=utf-8"
 ROUTES = {
     "/": HTML, "/index.html": HTML, "/live.js": JS, "/live.css": CSS,
-    "/agent-graph.js": JS, "/explorer.js": JS,
+    "/agent-graph.js": JS, "/explorer.js": JS, "/risk.js": JS,
     "/surge-widget.js": JS, "/surge-widget.css": CSS,
-    "/api/state": JSON, "/api/surge": JSON, "/health": JSON,
+    "/api/state": JSON, "/api/surge": JSON, "/api/agent-risk": JSON, "/health": JSON,
 }
 PORT = 8766
 MAX_RESPONSE = 2 * 1024 * 1024
 PRIVATE_NETWORKS = tuple(ipaddress.ip_network(network) for network in
                          ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+CUTOFF = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::00(?:\.0{1,6})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})")
 
 
 def target(path, query):
@@ -29,7 +32,13 @@ def target(path, query):
     # The landing page uses only the URL fragment for navigation.
     if not query or path in ("/", "/index.html"):
         return path
-    raise ValueError("Unexpected query")
+    if path != "/api/agent-risk" or len(query) > 112:
+        raise ValueError("Unexpected query")
+    pairs = parse_qsl(query, strict_parsing=True, keep_blank_values=True, max_num_fields=1)
+    if len(pairs) != 1 or pairs[0][0] != "as_of" or not CUTOFF.fullmatch(pairs[0][1]):
+        raise ValueError("Invalid cutoff")
+    instant = datetime.fromisoformat(pairs[0][1]).astimezone(timezone.utc)
+    return path + "?" + urlencode({"as_of": instant.isoformat()})
 
 
 def fetch(path):
@@ -113,6 +122,8 @@ def lambda_handler(event, context):
     try:
         status, data = fetch(dest)
         if status != 200:
+            if status == 400 and path == "/api/agent-risk":
+                return error(400, "Choose a whole UTC minute inside the scored replay.", method)
             return error(503, "This dashboard view is currently unavailable.", method)
         if path in ("/api/state", "/api/surge"):
             payload = json.loads(data)
