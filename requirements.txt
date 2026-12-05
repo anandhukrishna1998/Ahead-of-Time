@@ -21,3 +21,4 @@ huggingface_hub>=0.24.0
 # AgentLogs history pipeline (sentinel/history) only
 duckdb==2.0.1
 chdb==4.5.1
+python-dotenv
