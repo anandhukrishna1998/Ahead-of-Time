@@ -6,6 +6,7 @@
 key.env
 .venv/
 __pycache__/
+*.pyc
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
@@ -17,3 +18,6 @@ build/
 .DS_Store
 backtest_results.json
 sentinel.egg-info/
+data/raw/
+data/clean/
+data/chdb/
