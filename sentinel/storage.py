@@ -4,7 +4,6 @@ from pathlib import Path
 
 import clickhouse_connect
 
-from .bundle import read_bundle
 from .model import TABLES
 
 
@@ -29,6 +28,8 @@ def connect_settings(settings):
 
 
 def load(client, path):
+    from .bundle import read_bundle
+
     manifest, tables = read_bundle(path)
     dataset = manifest["dataset_id"]
     for sql in (SQL_DIR / "schema.sql").read_text().split(";"):

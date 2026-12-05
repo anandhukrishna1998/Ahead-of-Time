@@ -1,8 +1,37 @@
 # Ahead-of-Time
 
-Sentinel prepares defensive telemetry for forecasting security-review demand across agent sessions. This first milestone builds a reproducible dataset, loads it into ClickHouse and exposes one-minute features for replay.
+Sentinel runs a live operator console and a reproducible telemetry replay. The live coordinator assigns batches of public and synthetic records to analyst and verifier agents. Their work produces new timestamped events, forecasts of review demand and recommendations for a human reviewer.
 
 For AI coding agents and the engineering contract, see [AGENTS.md](AGENTS.md). Local setup detail: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
+## Watch the live agents
+
+The AWS service runs on the existing Sentinel EC2 host in Paris. Open its private console through AWS Session Manager, then visit [the local dashboard](http://127.0.0.1:8000/).
+
+```sh
+python -m infra.open_live --profile PROFILE
+```
+
+The launcher needs the AWS CLI and the Session Manager plugin on PATH. It also accepts `--plugin-dir` and `--port`. The console polls every second. Closing the port forward disconnects the browser. Work continues on EC2 until the `sentinel-live` systemd service is stopped.
+
+Watch **Agent coordination** for workers starting and handing verified results back to the coordinator. The analysts count actual source records. Verifiers independently check the counts and route batches containing denials or errors to human review. The workers cycle through the prepared bundle, so later passes revisit the same source records. Their assignments, tool calls, heartbeats and decisions carry current execution times.
+
+**Forecast** updates after each completed UTC minute. The EC2 deployment sends numeric observations to the private Timestral service and keeps missing history unknown. Cold starts initially have sparse context. In addition to flagged sessions, policy-alert rate and audit coverage, the live console forecasts review items and worker tool calls for the next 15 minutes. A local SQLite journal buffers delivery to ClickHouse. The `sentinel.live_records` table retains activity, observations and decisions for seven days. Verified model predictions are written to `sentinel.forecasts` with `source_table='live_records'`.
+
+**Prescription & review** shows the rule that fired and measurements behind it. Approving a review gives the workload priority for its next read-only batch. Rejecting records the decision. Each proposal expires at the next minute. These are deterministic worker agents and review rules.
+
+To run a separate offline console, first prepare `build/sentinel-dataset.zip` using the importer below. Then run the following command and open the port you chose. This mode journals locally and labels its last-observation forecast as a persistence baseline.
+
+```sh
+python -m sentinel.live --port 8001
+```
+
+To provision and update the live service on an existing Sentinel model stack, run the following with a prepared bundle and local bootstrap database configuration. The setup creates a writer scoped to the live journal and forecast tables. The release installer pulls its credential from Secrets Manager, installs a separate loopback service, and verifies its health.
+
+```sh
+python -m infra.configure_live --profile PROFILE --region eu-west-3
+python -m infra.deploy_live --profile PROFILE --region eu-west-3
+```
 
 ## Run the importer
 

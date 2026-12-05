@@ -1,0 +1,264 @@
+"""Run the live Sentinel operator console on loopback."""
+import argparse
+import gzip
+import json
+import logging
+import signal
+import threading
+import uuid
+from collections import defaultdict, deque
+from datetime import datetime, timedelta, timezone
+from functools import partial
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from .live_agents import LiveAgents
+from .live_decisions import LIVE_HORIZONS, decide_live
+from .live_store import LiveStore
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MINUTE = timedelta(minutes=1)
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def floor_minute(instant):
+    return instant.replace(second=0, microsecond=0)
+
+
+class LiveConsole:
+    def __init__(self, store, bundle, predictor=None):
+        self.store = store
+        self.predictor = predictor
+        self.run_id = uuid.uuid4().hex
+        self.started = now()
+        self.next_bucket = floor_minute(self.started) + MINUTE
+        self.lock = threading.RLock()
+        self.agents = {}
+        self.events = deque(maxlen=150)
+        self.buckets = defaultdict(list)
+        self.minutes = deque(maxlen=2000)
+        self.forecast, self.proposal = decide_live([], floor_minute(self.started), predict=predictor)
+        self.exit = threading.Event()
+        self.runtime = LiveAgents(self.emit, bundle)
+        self.clock = threading.Thread(target=self.tick, name="live-minutes", daemon=True)
+
+    def start(self):
+        self.store.start()
+        self.runtime.start()
+        self.clock.start()
+
+    def stop(self):
+        self.exit.set()
+        self.runtime.stop()
+        self.clock.join(timeout=70)
+        self.store.stop()
+
+    def emit(self, event):
+        with self.lock:
+            received = now()
+            item = dict(event, id=uuid.uuid4().hex, ingested_at=received.isoformat())
+            self.store.append(self.run_id, "event", item)
+            self.events.appendleft(item)
+            agent_id = item["agent_id"]
+            stamp = datetime.fromisoformat(item["ts"])
+            bucket = floor_minute(stamp)
+            if self.next_bucket <= bucket and stamp <= received < bucket + MINUTE:
+                self.buckets[bucket].append(item)
+            if not agent_id:
+                return
+            data = item.get("data") or {}
+            agent = self.agents.setdefault(agent_id, {
+                "id": agent_id, "parent_id": item["parent_id"], "workload": item["workload"],
+                "started_at": item["ts"], "status": "active", "role": data.get("role"),
+                "name": data.get("name") or agent_id,
+            })
+            agent.update(updated_at=item["ts"], message=item["message"])
+            if item["type"] == "agent_stopped":
+                agent.update(status="stopped", stopped_at=item["ts"])
+            elif item["type"] == "runtime_error":
+                agent["status"] = "error"
+
+    def close_minute(self, bucket):
+        end = bucket + MINUTE
+        groups = defaultdict(list)
+        for item in self.buckets.pop(bucket, []):
+            groups[item["workload"]].append(item)
+        expected = defaultdict(set)
+        for aid, agent in self.agents.items():
+            stop = agent.get("stopped_at")
+            if datetime.fromisoformat(agent["started_at"]) < end and (not stop or datetime.fromisoformat(stop) > bucket):
+                expected[agent["workload"]].add(aid)
+        for workload, roster in expected.items():
+            if workload == "control":
+                continue
+            events = groups[workload]
+            verified = {e["agent_id"] for e in events if e["type"] == "heartbeat"} & roster
+            calls = [e for e in events if e["type"] == "tool_call"]
+            denied = [e for e in calls if e["data"].get("policy_status") == "denied"]
+            complete = roster == verified
+            # Only the verifier publishes the authoritative review count for a batch.
+            reviewed = {e["data"]["batch_id"]: e["data"]["review_items"] for e in events
+                        if e["type"] == "task_completed" and "review_items" in e["data"] and "batch_id" in e["data"]}
+            flags = len({e["agent_id"] for e in denied})
+            row = {"bucket": bucket.isoformat(), "workload_id": workload,
+                   "expected_sessions": len(roster), "verified_sessions": len(verified),
+                   "audit_coverage": len(verified) / len(roster), "observed_events": len(events),
+                   "tool_calls": len(calls) if calls or complete else None,
+                   "flagged_sessions": flags if flags or complete else None,
+                   "policy_alert_rate": 100 * len(denied) / len(calls) if calls else None,
+                   "review_items": sum(reviewed.values()) if reviewed or complete else None}
+            self.store.append(self.run_id, "minute", row)
+            self.minutes.append(row)
+        self.agents = {aid: a for aid, a in self.agents.items() if not a.get("stopped_at")
+                       or datetime.fromisoformat(a["stopped_at"]) > end - 3 * MINUTE}
+
+    def tick(self):
+        while not self.exit.wait(0.35):
+            try:
+                with self.lock:
+                    origin = floor_minute(now())
+                    if self.next_bucket >= origin:
+                        continue
+                    while self.next_bucket < origin:
+                        self.close_minute(self.next_bucket)
+                        self.next_bucket += MINUTE
+                    rows = list(self.minutes)
+                forecast, proposal = decide_live(rows, origin, predict=self.predictor)
+                with self.lock:
+                    self.store.append(self.run_id, "forecast", forecast)
+                    if proposal:
+                        proposal["id"] = self.run_id + "_" + proposal["id"]
+                        self.store.append(self.run_id, "prescription", proposal)
+                    self.forecast, self.proposal = forecast, proposal
+            except Exception:
+                logging.exception("Could not publish the live minute")
+
+    def snapshot(self):
+        with self.lock:
+            agents = sorted(self.agents.values(), key=lambda a: a["updated_at"], reverse=True)
+            active = [a.copy() for a in agents if a["status"] != "stopped"]
+            recent = [a.copy() for a in agents if a["status"] == "stopped"][:18]
+            return {"run_id": self.run_id, "started_at": self.started.isoformat(), "now": now().isoformat(),
+                    "source": "Live workers reviewing the bundled public and synthetic telemetry",
+                    "agents": active + recent, "events": list(self.events)[:80], "minutes": list(self.minutes)[-300:],
+                    "forecast": self.forecast, "prescription": self.proposal, "storage": self.store.status(),
+                    "decisions": self.store.decisions()[-15:][::-1]}
+
+    def decide(self, proposal_id, decision):
+        if decision not in ("approve", "reject") or not isinstance(proposal_id, str):
+            raise ValueError("Choose approve or reject for a recommendation.")
+        with self.lock:
+            status = {"approve": "approved", "reject": "rejected"}[decision]
+            prior = next((d for d in self.store.decisions() if d["id"] == proposal_id), None)
+            if prior:
+                if prior["status"] != status:
+                    raise RuntimeError("This recommendation already has a decision.")
+                return prior
+            if not self.proposal or self.proposal["id"] != proposal_id or now() >= datetime.fromisoformat(self.proposal["created_at"]) + MINUTE:
+                raise RuntimeError("This recommendation has expired. Use the latest one.")
+            entry = dict(self.proposal, status=status, decided_at=now().isoformat(), decision=decision)
+            self.store.append(self.run_id, "decision", entry)
+            self.proposal = entry
+            if decision == "approve" and entry["action"] != "monitor":
+                self.runtime.prioritize(entry["workload_id"])
+            return entry
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def send_body(self, status, content_type, payload):
+        self.send_response(status)
+        if len(payload) > 4096 and "gzip" in self.headers.get("Accept-Encoding", ""):
+            payload = gzip.compress(payload, compresslevel=2)
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        try:
+            self.wfile.write(payload)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def reply(self, status, obj):
+        self.send_body(status, "application/json", json.dumps(obj, separators=(",", ":"), allow_nan=False).encode())
+
+    def local(self):
+        host = self.headers.get("Host", "")
+        try:
+            return urlsplit("//" + host).hostname in ("localhost", "127.0.0.1", "::1") and not urlsplit("//" + host).username
+        except ValueError:
+            return False
+
+    def do_GET(self):
+        if not self.local():
+            return self.reply(403, {"error": "Loopback access required."})
+        path = urlsplit(self.path).path
+        if path == "/api/state":
+            return self.reply(200, self.server.console.snapshot())
+        if path == "/health":
+            return self.reply(200, {"service": "sentinel-live", "run_id": self.server.console.run_id})
+        assets = {"/": ("index.html", "text/html; charset=utf-8"), "/index.html": ("index.html", "text/html; charset=utf-8"),
+                  "/live.js": ("live.js", "text/javascript; charset=utf-8"), "/live.css": ("live.css", "text/css; charset=utf-8")}
+        if path not in assets:
+            return self.reply(404, {"error": "Unknown route."})
+        name, mime = assets[path]
+        self.send_body(200, mime, (ROOT / "dashboard" / name).read_bytes())
+
+    def do_POST(self):
+        if self.path != "/api/decisions":
+            return self.reply(404, {"error": "Unknown route."})
+        origin = self.headers.get("Origin")
+        if not self.local() or (origin and origin != "http://" + self.headers.get("Host", "")):
+            return self.reply(403, {"error": "Local operator access required."})
+        if self.headers.get_content_type() != "application/json":
+            return self.reply(415, {"error": "Send a JSON decision."})
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            if not 0 < length <= 2048:
+                raise ValueError("Invalid request length.")
+            body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise ValueError("Invalid decision.")
+            result = self.server.console.decide(body.get("id"), body.get("decision"))
+        except (UnicodeError, ValueError):
+            return self.reply(400, {"error": "Invalid decision request."})
+        except RuntimeError as err:
+            return self.reply(409, {"error": str(err)})
+        self.reply(200, result)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--bundle", type=Path, default=ROOT / "build/sentinel-dataset.zip")
+    parser.add_argument("--journal", type=Path, default=ROOT / "build/live.sqlite3")
+    parser.add_argument("--clickhouse-config", type=Path)
+    parser.add_argument("--timestral-endpoint", type=Path, help="Private endpoint descriptor inside the AWS VPC")
+    args = parser.parse_args()
+    predictor = None
+    if args.timestral_endpoint:
+        from .forecast import predict
+        predictor = partial(predict, json.loads(args.timestral_endpoint.read_text()), horizons=LIVE_HORIZONS)
+    store = LiveStore(args.journal, args.clickhouse_config)
+    console = LiveConsole(store, args.bundle, predictor)
+    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+        server.console = console
+        signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=server.shutdown, daemon=True).start())
+        console.start()
+        try:
+            server.serve_forever()
+        finally:
+            console.stop()
+
+
+if __name__ == "__main__":
+    main()

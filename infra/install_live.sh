@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+region=$1
+base=/opt/sentinel-live
+release=$(pwd -P)
+service=sentinel-live.service
+endpoint=/opt/sentinel-timestral/endpoint.json
+config=/etc/sentinel-live/clickhouse.json
+unit=/etc/systemd/system/$service
+venv=$base/venv
+py=$venv/bin/python
+
+[[ $release =~ ^/opt/sentinel-live/releases/[a-f0-9]{64}$ ]]
+if ! command -v python3.11 >/dev/null; then
+    dnf -y install python3.11 python3.11-pip
+fi
+if ! id sentinel-live >/dev/null 2>&1; then
+    useradd --system --user-group --no-create-home --shell /sbin/nologin sentinel-live
+fi
+install -d -m 0750 -o root -g sentinel-live /etc/sentinel-live
+install -d -m 0750 -o sentinel-live -g sentinel-live /var/lib/sentinel-live
+runuser -u sentinel-live -- test -r "$endpoint"
+runuser -u sentinel-live -- test -r "$release/build/sentinel-dataset.zip"
+if ! "$py" -c 'from importlib.metadata import version; import clickhouse_connect; assert version("clickhouse-connect") == "1.14.0"' 2>/dev/null; then
+    python3.11 -m venv "$venv"
+    PIP_DISABLE_PIP_VERSION_CHECK=1 "$py" -m pip install --retries 3 --timeout 20 --no-cache-dir 'clickhouse-connect==1.14.0'
+fi
+PYTHONDONTWRITEBYTECODE=1 "$py" -c 'from sentinel.live import LiveConsole; from sentinel.forecast import predict'
+
+umask 077
+scratch=$(mktemp -d "$base/.install.XXXXXX")
+new_config=$(mktemp /etc/sentinel-live/.clickhouse.XXXXXX)
+new_unit=$(mktemp /etc/systemd/system/.sentinel-live.XXXXXX)
+old_release=$(readlink "$base/current" || true)
+was_active=0
+if systemctl is-active --quiet "$service"; then was_active=1; fi
+switch_started=0
+
+cleanup() {
+    result=$?
+    trap - EXIT
+    set +e
+    if [[ $result != 0 && $switch_started == 1 ]]; then
+        systemctl stop "$service"
+        if [[ -n $old_release ]]; then
+            ln -s "$old_release" "$scratch/restore-link"
+            mv -Tf "$scratch/restore-link" "$base/current"
+        else
+            rm -f -- "$base/current"
+        fi
+        if [[ -f $scratch/old-config ]]; then
+            install -m 0640 -o root -g sentinel-live "$scratch/old-config" "$new_config"
+            mv -Tf "$new_config" "$config"
+        else
+            rm -f -- "$config"
+        fi
+        if [[ -f $scratch/old-unit ]]; then
+            install -m 0644 "$scratch/old-unit" "$new_unit"
+            mv -Tf "$new_unit" "$unit"
+        else
+            rm -f -- "$unit"
+        fi
+        systemctl daemon-reload
+        if [[ $was_active == 1 ]]; then systemctl start "$service"; fi
+    fi
+    rm -f -- "$new_config" "$new_unit"
+    rm -rf -- "$scratch"
+    exit "$result"
+}
+trap cleanup EXIT
+
+aws secretsmanager get-secret-value --secret-id sentinel/live/clickhouse --region "$region" \
+    --query SecretString --output text --no-cli-pager > "$new_config"
+"$py" - "$new_config" <<'PY'
+import json
+import sys
+from pathlib import Path
+config = json.loads(Path(sys.argv[1]).read_text())
+if not all(isinstance(config.get(key), str) and config[key] for key in ("host", "username", "password")):
+    raise SystemExit("The live ClickHouse secret is missing connection fields")
+PY
+chown root:sentinel-live "$new_config"
+chmod 0640 "$new_config"
+cat > "$new_unit" <<'UNIT'
+[Unit]
+Description=Sentinel live agents and operator console
+Wants=network-online.target
+After=network-online.target
+[Service]
+User=sentinel-live
+Group=sentinel-live
+WorkingDirectory=/opt/sentinel-live/current
+ExecStart=/opt/sentinel-live/venv/bin/python -m sentinel.live --port 8765 --bundle /opt/sentinel-live/current/build/sentinel-dataset.zip --journal /var/lib/sentinel-live/live.sqlite3 --clickhouse-config /etc/sentinel-live/clickhouse.json --timestral-endpoint /opt/sentinel-timestral/endpoint.json
+Environment=PYTHONDONTWRITEBYTECODE=1
+Restart=on-failure
+RestartSec=4
+TimeoutStopSec=85
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/sentinel-live
+CapabilityBoundingSet=
+IPAddressDeny=169.254.169.254/32
+[Install]
+WantedBy=multi-user.target
+UNIT
+chmod 0644 "$new_unit"
+
+ready() {
+    "$py" - "$1" <<'PY'
+import json
+import sys
+import time
+from urllib.request import build_opener, ProxyHandler
+
+opener = build_opener(ProxyHandler({}))
+def get(path):
+    with opener.open("http://127.0.0.1:8765/" + path, timeout=3) as response:
+        return json.load(response)
+
+deadline = time.monotonic() + int(sys.argv[1])
+while time.monotonic() < deadline:
+    try:
+        health, state = get("health"), get("api/state")
+        if (health["service"] == "sentinel-live" and health["run_id"] == state["run_id"]
+                and state["storage"]["status"] == "connected"
+                and any(e["type"] == "tool_call" for e in state["events"])):
+            break
+    except (OSError, ValueError, KeyError):
+        pass
+    time.sleep(2)
+else:
+    raise SystemExit("Live agent activity and ClickHouse delivery did not become ready")
+PY
+}
+
+if [[ $old_release == "$release" && $was_active == 1 ]] && cmp -s "$config" "$new_config" \
+        && cmp -s "$unit" "$new_unit" && ready 8; then
+    systemctl enable "$service"
+    exit 0
+fi
+if [[ -f $config ]]; then cp "$config" "$scratch/old-config"; fi
+if [[ -f $unit ]]; then cp "$unit" "$scratch/old-unit"; fi
+ln -s "$release" "$scratch/release-link"
+switch_started=1
+mv -Tf "$new_config" "$config"
+mv -Tf "$new_unit" "$unit"
+mv -Tf "$scratch/release-link" "$base/current"
+systemctl daemon-reload
+systemctl restart "$service"
+ready 110
+systemctl enable "$service"
+echo "Sentinel live agent and ClickHouse health checks passed."

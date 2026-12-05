@@ -47,7 +47,7 @@ def build_series(rows, cutoff, lookback):
             if key[0] in active and any(v is not None for v in histories[key])}
 
 
-def predict(endpoint, histories):
+def predict(endpoint, histories, horizons=HORIZONS):
     url = urlsplit(endpoint["url"])
     if (url.scheme != "https" or not url.hostname or not ipaddress.ip_address(url.hostname).is_private
             or url.username or url.password or url.port not in (443, None) or url.path not in ("", "/")):
@@ -59,7 +59,7 @@ def predict(endpoint, histories):
     try:
         for start in range(0, len(keys), MAX_BATCH):
             batch = keys[start:start + MAX_BATCH]
-            horizon = max(HORIZONS[key[1]] for key in batch)
+            horizon = max(horizons[key[1]] for key in batch)
             payload = json.dumps({"history": [histories[key] for key in batch], "horizon": horizon}, allow_nan=False)
             connection.request("POST", "/v1/forecast", body=payload, headers={"Content-Type": "application/json"})
             response = connection.getresponse()
@@ -74,7 +74,7 @@ def predict(endpoint, histories):
                 if len(steps) != horizon or any(len(q) != 3 or not all(math.isfinite(x) for x in q)
                                                 or not q[0] <= q[1] <= q[2] for q in steps):
                     raise ValueError("Invalid Timestral forecast shape or quantiles")
-                values[key] = steps[:HORIZONS[key[1]]]
+                values[key] = steps[:horizons[key[1]]]
             latency_ms += data["inference_ms"]
     finally:
         connection.close()

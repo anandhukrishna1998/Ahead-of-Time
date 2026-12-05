@@ -24,7 +24,7 @@ Synthetic digital twin ─────┘         │
                          sentinel.timestral_runs
 ```
 
-Mistral Large 4 + Langfuse are exercised by the `services` Fargate job as a connection/trace verification path (`sentinel/integrations.py`). Full prescribe/approval UI is not on `main` yet.
+The continuous live console runs a coordinator, analysts and verifiers on the existing Timestral EC2 host. Each wall-clock event enters a local SQLite journal. The live service aggregates completed minutes, calls the private model and independently derives an evidence-based review recommendation. The browser reads the service through Session Manager. An approved review can change the coordinator's work order. The journal replicates events and decisions to `sentinel.live_records` and verified quantiles to `sentinel.forecasts`. Mistral Large 4 and Langfuse remain a separate connection/trace verification path in the `services` Fargate job.
 
 ## Persistence
 
