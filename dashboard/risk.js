@@ -112,11 +112,16 @@
   }
 
   const question = $("risk-question").textContent;
-  window.SentinelAgentRisk = {question, async answer() {
+  window.SentinelAgentRisk = {question, async answer(agentId) {
     const asOf = $("predictions").hidden ? "" : pinned;
     const data = await load(asOf);
-    const summary = summarize(data);
     const clock = data.status === "ready" ? ` ${asOf ? "Pinned replay minute" : "Replay cutoff"} ${displayTime(data.as_of)} UTC.` : "";
+    if (agentId && data.status === "ready") {
+      const agent = data.agents.find(row => row.agent_id === agentId);
+      if (!agent) return `No agent with ID ${agentId} appears in this security replay.` + clock;
+      return [agent.agent_id, assessment[agent.status], Number.isFinite(agent.probability) ? pct(agent.probability) + " estimated ten-minute risk" : "", agent.evidence].filter(Boolean).join(" · ") + clock;
+    }
+    const summary = summarize(data);
     return [summary.title, summary.score, summary.detail].filter(Boolean).join(" · ") + clock;
   }};
 

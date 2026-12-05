@@ -13,6 +13,7 @@
   const hhmm = iso => new Date(iso).toISOString().slice(11, 16);
   const when = iso => new Date(iso).toLocaleDateString("en-GB", {weekday: "short", day: "2-digit", timeZone: "UTC"}) + " " + hhmm(iso);
   let timer = 0, lastRun = "", polling = false, latest = null, chatAvailable = false;
+  let visitor = false;
 
   root.innerHTML = `
     <div class="view-heading"><h1 id="surge-title">Surge Forecast</h1><p id="sw-status">Next 24 hours of agent sessions, forecast by Timestral.</p></div>
@@ -34,6 +35,7 @@
       <button type="button" class="icon-button" id="sw-chat-close" aria-label="Close chat">✕</button></div>
     <ol id="sw-feed" class="sw-feed" aria-live="polite"></ol>
     <div class="sw-risk-query"><button type="button" id="sw-risk-question"></button>
+      <button type="button" id="sw-demand-question" hidden>Which model families could see a surge?</button>
       <p id="sw-risk-answer" role="status" hidden></p></div>
     <form id="sw-ask" class="sw-ask">
       <label class="sr-only" for="sw-q">Question</label>
@@ -48,6 +50,19 @@
   document.querySelector(".topbar-meta")?.prepend(toggle);
   const $ = id => document.getElementById(id);
   $("sw-risk-question").textContent = window.SentinelAgentRisk.question;
+  function publicMode() {
+    if (visitor) return;
+    visitor = true;
+    chatAvailable = false;
+    toggle.textContent = $("sw-chat-title").textContent = $("sw-rx-chat").textContent = "Ask about forecasts";
+    $("sw-chat-status").textContent = "Rule-based answers from the published forecasts";
+    $("sw-demand-question").hidden = false;
+    $("sw-rx-title").textContent = "Capacity guidance";
+    $("sw-risk-answer").hidden = true;
+    $("sw-feed").replaceChildren();
+  }
+  document.addEventListener("sentinel-public", publicMode);
+  if (document.documentElement.dataset.access === "public") publicMode();
   toggle.setAttribute("aria-controls", "sw-chat");
   const setChat = open => { chat.hidden = !open; toggle.setAttribute("aria-pressed", String(open)); if (open) { $("sw-q").focus(); poll(); } };
   document.addEventListener("click", e => { if (e.target.closest("[data-open-chat]")) setChat(chat.hidden); });
@@ -78,6 +93,28 @@
   }
 
   const family = $("demand-family");
+  function guidance(outlook) {
+    if (outlook.surge_expected) return "Review capacity and quota headroom before the first projected median crossing at " + outlook.hours_above_threshold_at_q50[0] + " UTC.";
+    if (outlook.surge_possible) return "Check spare capacity for the first upper-bound crossing at " + outlook.hours_above_threshold_at_q90[0] + " UTC and watch for a median crossing on the next forecast.";
+    return "Monitor the next hourly forecast. Both the median and the upper estimate stay within the historical surge threshold.";
+  }
+  function visitorDemand(question) {
+    if (!latest) return "The session forecast is unavailable. Try again when hourly demand appears.";
+    const outlook = latest.outlook;
+    const names = {"claude-opus": /\bopus\b/i, "claude-sonnet": /\bsonnet\b/i, gpt: /\bgpt\b/i};
+    let ids = Object.keys(names).filter(key => names[key].test(question));
+    if (!ids.length) {
+      if (/\bclaude\b/i.test(question)) ids = ["claude-opus", "claude-sonnet"];
+      else if (/\b(families|which|compare|highest)\b/i.test(question)) ids = Object.keys(names);
+      else ids = [((/\b(all|overall|total)\b/i.test(question) ? "all" : family.value) || "all")];
+    }
+    return ids.map(id => {
+      const o = outlook.series[id];
+      const state = STATE[o.surge_expected ? "surge" : o.surge_possible ? "possible" : "normal"];
+      const [, median, upper] = o.peak_q10_q50_q90;
+      return `${LABEL[id]} · ${state}. At the upper-estimate peak (${o.peak_hour} UTC), the median is ${median} and the upper estimate is ${upper} sessions/hour. The threshold is ${o.surge_threshold}. ${guidance(o)}`;
+    }).join("\n\n") + "\n\nAgentLogs replay forecast issued " + new Date(outlook.forecast_origin).toISOString().slice(0, 16).replace("T", " ") + " UTC.";
+  }
   function renderDemand(d) {
     const keys = Object.keys(d.outlook.series);
     if (keys.join("|") !== family.dataset.series) {
@@ -99,7 +136,8 @@
       <p class="prediction-note">${esc(d.outlook.model)} · sessions per hour · threshold at the training set’s 95th percentile</p>`;
     const replayState = d.status === "finished" ? " · replay finished" : d.paused ? " · replay paused" : "";
     const origin = new Date(d.outlook.forecast_origin).toISOString().slice(0, 16).replace("T", " ");
-    $("demand-clock").textContent = `AgentLogs replay · forecast issued ${origin} UTC${replayState}`;
+    const pass = d.cycle ? ` · pass ${d.cycle}` : "";
+    $("demand-clock").textContent = `AgentLogs replay${pass} · forecast issued ${origin} UTC${replayState}`;
   }
   family.addEventListener("change", () => { if (latest) renderDemand(latest); });
 
@@ -107,14 +145,14 @@
     latest = d;
     renderDemand(d);
     $("sw-offline").hidden = true; $("sw-body").hidden = false;
-    if (d.run_id !== lastRun) { lastRun = d.run_id; $("sw-feed").innerHTML = ""; }
-    chatAvailable = d.capabilities?.chat !== false;
-    const canDecide = d.capabilities?.decisions !== false;
-    $("sw-rx-chat").hidden = !chatAvailable;
-    $("sw-prescription-mode").textContent = canDecide ? "Agent proposals require operator approval." : "This session serves forecasts only.";
+    if (d.run_id !== lastRun) { lastRun = d.run_id; if (!visitor) $("sw-feed").replaceChildren(); }
+    chatAvailable = !visitor && d.capabilities?.chat !== false;
+    const canDecide = !visitor && d.capabilities?.decisions !== false;
+    $("sw-rx-chat").hidden = !chatAvailable && !visitor;
+    $("sw-prescription-mode").textContent = visitor ? "Suggested operator checks from the current forecast." : canDecide ? "Agent proposals require operator approval." : "This session serves forecasts only.";
     const busy = d.busy ? d.busy.split(" · ")[0] + " is working…" : "";
     $("sw-status").textContent = `AgentLogs replay · ${when(d.clock)} UTC · ${busy || (d.status === "finished" ? "finished" : d.paused ? "paused" : "running")}`;
-    $("sw-chat-status").textContent = busy || (chatAvailable ? "Orchestrator, forecaster and impact analyst" : "Agent risk lookup available · Surge chat is offline");
+    $("sw-chat-status").textContent = visitor ? "Rule-based answers from the published forecasts" : busy || (chatAvailable ? "Orchestrator, forecaster and impact analyst" : "Agent risk lookup available · Surge chat is offline");
 
     $("sw-cards").innerHTML = Object.entries(d.outlook.series).map(([id, o]) => {
       const state = o.surge_expected ? "surge" : o.surge_possible ? "possible" : "normal";
@@ -125,6 +163,11 @@
       </article>`;
     }).join("");
 
+    if (visitor) {
+      $("sw-rx").innerHTML = Object.entries(d.outlook.series).filter(([id]) => id !== "all").map(([id, o]) =>
+        `<li class="sw-rx-item"><h3>${esc(LABEL[id])}</h3><p>${esc(guidance(o))}</p></li>`).join("");
+      return;
+    }
     const box = $("sw-feed"), atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
     box.innerHTML = d.events.map(e => {
       const kind = e.type === "alert" ? "alert" : e.type === "user_message" ? "user" : e.final ? "final" : "handoff";
@@ -152,8 +195,8 @@
     $("sw-offline").textContent = message;
     $("sw-offline").hidden = false; $("sw-body").hidden = true;
     $("sw-status").textContent = state;
-    $("sw-chat-status").textContent = "Agent risk lookup available · Surge chat is offline";
-    $("sw-feed").replaceChildren();
+    $("sw-chat-status").textContent = visitor ? "Risk lookup available · Session forecast unavailable" : "Agent risk lookup available · Surge chat is offline";
+    if (!visitor) $("sw-feed").replaceChildren();
   }
 
   async function poll() {
@@ -163,6 +206,7 @@
     try {
       const r = await fetch("/api/surge", {cache: "no-store", signal: AbortSignal.timeout(10000)});
       const data = await r.json();
+      if (data.access === "public") publicMode();
       if (!r.ok || ["unavailable", "warming_up"].includes(data.status) || !data.outlook?.series) showUnavailable(data);
       else render(data);
     } catch { showUnavailable({}); }
@@ -185,13 +229,42 @@
     $("sw-error").hidden = true;
     answer.textContent = await window.SentinelAgentRisk.answer();
   }
-  $("sw-risk-question").addEventListener("click", answerRisk);
+  function visitorMessage(role, text) {
+    const item = document.createElement("li"), who = document.createElement("span"), body = document.createElement("span");
+    item.className = "sw-ev " + (role === "You" ? "user" : "final");
+    who.className = "sw-who"; who.textContent = role;
+    body.className = "sw-text"; body.textContent = text;
+    item.append(who, body);
+    const box = $("sw-feed");
+    box.append(item);
+    if (box.children.length > 32) box.firstElementChild.remove();
+    box.scrollTop = box.scrollHeight;
+    return body;
+  }
+  async function visitorQuestion(question) {
+    $("sw-error").hidden = true;
+    visitorMessage("You", question);
+    const reply = visitorMessage("Forecast lookup", "Looking up the forecast…");
+    const id = question.match(/\bagent_[a-z0-9_]+\b/i)?.[0].toLowerCase();
+    let answer;
+    if (id || /unauthori[sz]ed|malicious|rogue|\bpolicy\b|\bdeni(ed|al|als)\b/i.test(question)) answer = await window.SentinelAgentRisk.answer(id);
+    else if (/\b(surge|demand|sessions?|capacity|prescri\w*|recommend\w*|peak|forecast|threshold|quota|headroom|gpt|claude|sonnet|opus|families)\b/i.test(question)) answer = visitorDemand(question);
+    else if (/\brisk\b|\belevated\b/i.test(question)) answer = await window.SentinelAgentRisk.answer();
+    else answer = "Choose an agent-risk or session-demand question below, or ask about the forecast for GPT, Claude Sonnet or Claude Opus.";
+    reply.textContent = answer;
+  }
+  $("sw-risk-question").addEventListener("click", () => visitor ? visitorQuestion(window.SentinelAgentRisk.question) : answerRisk());
+  $("sw-demand-question").addEventListener("click", () => visitorQuestion($("sw-demand-question").textContent));
   const normalize = question => question.toLowerCase().replace(/[^a-z0-9 ]/g, "").trim().replace(/\s+/g, " ");
 
   $("sw-ask").addEventListener("submit", async e => {
     e.preventDefault();
     const text = $("sw-q").value.trim();
     if (!text) return;
+    if (visitor) {
+      $("sw-q").value = "";
+      await visitorQuestion(text); return;
+    }
     if (normalize(text) === normalize(window.SentinelAgentRisk.question)) {
       $("sw-q").value = "";
       await answerRisk(); return;
@@ -201,7 +274,7 @@
   });
   $("sw-rx").addEventListener("click", async e => {
     const b = e.target.closest("button[data-id]");
-    if (!b) return;
+    if (!b || visitor) return;
     b.disabled = true;
     try { await post("/api/surge/decisions", {id: b.dataset.id, decision: b.dataset.d}); poll(); } catch (err) { b.disabled = false; fail(err); }
   });

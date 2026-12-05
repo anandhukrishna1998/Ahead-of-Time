@@ -6,7 +6,9 @@ For AI coding agents and the engineering contract, see [AGENTS.md](AGENTS.md). L
 
 ## Watch the live agents
 
-The AWS service runs on the existing Sentinel EC2 host in Paris. Open its private console through AWS Session Manager, then visit [the local dashboard](http://127.0.0.1:8000/).
+Anyone can open the [public Sentinel dashboard](https://8vtagnh4o2.execute-api.eu-west-3.amazonaws.com/). Predictions, the 3D agent map, charts, activity and review guidance use the running Sentinel service in Paris. Visitor questions use the published figures and stay in the browser. Shared approvals and operator conversations are private.
+
+Operators can open the private console through AWS Session Manager, then visit [the local dashboard](http://127.0.0.1:8000/).
 
 ```sh
 python -m infra.open_live --profile PROFILE
@@ -44,7 +46,9 @@ python -m infra.deploy_live --profile PROFILE --region eu-west-3
 
 ## Sentinel Surge: forecast agent-demand surges and ask the agents
 
-The EC2 dashboard reads aggregated public session counts from ClickHouse and computes Surge forecasts on the host's pinned Timestral installation. This read-only replay publishes its revisions and threshold alerts in memory. The risk question also works from the dashboard's chat input.
+The EC2 dashboard reads aggregated public session counts from ClickHouse and computes Surge forecasts on the host's pinned Timestral installation. This read-only replay publishes its revisions and threshold alerts in memory. The hosted replay starts a fresh pass when it reaches the end of the source data. The dashboard identifies the pass and historical timestamp.
+
+The public HTTPS endpoint uses API Gateway and a VPC Lambda to reach a visitor listener on EC2 port 8766. The operator listener stays on loopback at port 8765. To publish or update the public endpoint after deploying the live service, run `python -m infra.deploy_public --profile PROFILE --region eu-west-3`. The command prints the shareable URL.
 
 For the full Surge discussion and approval workflow, start the dashboard with the original `--surge` option and configured ClickHouse, Mistral and Langfuse credentials, then open the Surge Forecast page.
 

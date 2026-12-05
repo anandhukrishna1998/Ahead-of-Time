@@ -3,6 +3,7 @@ import argparse
 import base64
 import hashlib
 import io
+from ipaddress import IPv4Address
 from pathlib import Path
 import shlex
 import time
@@ -56,7 +57,7 @@ def upload(s3, bucket, name, data):
     return key, digest.hex()
 
 
-def install_commands(bucket, code_key, code_hash, dataset_key, dataset_hash, region):
+def install_commands(bucket, code_key, code_hash, dataset_key, dataset_hash, region, private_ip):
     release = hashlib.sha256(f"{code_hash}:{dataset_hash}".encode()).hexdigest()
     code = shlex.quote(f"s3://{bucket}/{code_key}")
     dataset = shlex.quote(f"s3://{bucket}/{dataset_key}")
@@ -79,7 +80,7 @@ def install_commands(bucket, code_key, code_hash, dataset_key, dataset_hash, reg
         '  python3 -m zipfile -e "$stage/code.zip" "$stage/tree"',
         '  chmod 0755 "$stage/tree"',
         '  mv -T "$stage/tree" "$dest"',
-        'fi', 'cd "$dest"', f'bash infra/install_live.sh {region_arg}',
+        'fi', 'cd "$dest"', f'bash infra/install_live.sh {region_arg} {IPv4Address(private_ip)}',
     ]
     return release, commands
 
@@ -98,6 +99,7 @@ def main():
     stack = aws.client("cloudformation").describe_stacks(StackName=args.stack)["Stacks"][0]
     bucket = next(p["ParameterValue"] for p in stack["Parameters"] if p["ParameterKey"] == "ArtifactBucket")
     host = next(o["OutputValue"] for o in stack["Outputs"] if o["OutputKey"] == "InstanceId")
+    private_ip = next(o["OutputValue"] for o in stack["Outputs"] if o["OutputKey"] == "PrivateIp")
     ssm = aws.client("ssm")
     for _ in range(36):
         info = ssm.describe_instance_information(Filters=[{"Key": "InstanceIds", "Values": [host]}])
@@ -109,7 +111,7 @@ def main():
     s3 = aws.client("s3")
     code_key, code_hash = upload(s3, bucket, "console.zip", source)
     dataset_key, dataset_hash = upload(s3, bucket, "dataset.zip", bundle.read_bytes())
-    release, commands = install_commands(bucket, code_key, code_hash, dataset_key, dataset_hash, args.region)
+    release, commands = install_commands(bucket, code_key, code_hash, dataset_key, dataset_hash, args.region, private_ip)
     command = ssm.send_command(InstanceIds=[host], DocumentName="AWS-RunShellScript",
                                Comment="Install and verify Sentinel live operator console", TimeoutSeconds=120,
                                Parameters={"commands": commands, "executionTimeout": ["900"]})["Command"]["CommandId"]

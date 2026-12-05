@@ -1,5 +1,6 @@
 import threading
 import unittest
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -110,3 +111,46 @@ class SurgeDashboardTest(unittest.TestCase):
                 release.set()
                 dashboard.thread.join(3)
         self.assertFalse(dashboard.thread.is_alive())
+
+    def test_completed_replay_starts_fresh_after_transient_reload_failure(self):
+        dashboard = DashboardSurge("test-config", "test-python", "test-model", seconds_per_hour=0.01)
+        self.addCleanup(dashboard.close)
+        first_hour = DEFAULT_START + HOUR
+        real_run = ReadOnlyStream.run
+        starts, ends, between = [], [], []
+
+        def watch_run(stream, on_error):
+            starts.append(dashboard.summary())
+            if len(starts) > 2:
+                self.fail("A closed replay must not start a third pass")
+            real_run(stream, on_error)
+            ends.append(dashboard.summary())
+            if len(ends) == 2:
+                dashboard.close()
+
+        def wait_for_retry(delay):
+            self.assertGreater(delay, 0)
+            between.append(dashboard.summary())
+            if len(between) > 1:
+                dashboard.close()
+            return dashboard.stop.is_set()
+
+        connections = [nullcontext(ObservationDB()), OSError("transient ClickHouse outage"),
+                       nullcontext(ObservationDB())]
+        with patch("sentinel.storage.connect", side_effect=connections) as connect, \
+                patch.object(dashboard.model, "predict", side_effect=quantiles), \
+                patch.object(dashboard.stop, "wait", side_effect=wait_for_retry), \
+                patch("sentinel.surge.data.REPLAY_END", first_hour), \
+                patch.object(ReadOnlyStream, "run", watch_run), self.assertLogs(level="ERROR"):
+            dashboard._run()
+
+        self.assertEqual(connect.call_count, 3)
+        self.assertEqual([s["cycle"] for s in starts], [1, 2])
+        self.assertNotEqual(starts[0]["run_id"], starts[1]["run_id"])
+        for start, end in zip(starts, ends):
+            self.assertEqual((start["clock"], start["events"], start["replayed"]), (DEFAULT_START.isoformat(), [], 0))
+            self.assertEqual((end["clock"], end["replayed"]), (first_hour.isoformat(), 7))
+            self.assertEqual(end["events"][0]["type"], "alert")
+        self.assertEqual(len(between), 1)
+        self.assertEqual((between[0]["status"], between[0]["run_id"], between[0]["cycle"]),
+                         ("unavailable", starts[0]["run_id"], 1))

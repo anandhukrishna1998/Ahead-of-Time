@@ -7,9 +7,11 @@ import signal
 import threading
 import uuid
 from collections import defaultdict, deque
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import IPv4Address
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -187,16 +189,18 @@ class LiveConsole:
             except Exception:
                 logging.exception("Could not publish the live minute")
 
-    def snapshot(self):
+    def snapshot(self, *, public=False):
         with self.lock:
             agents = sorted(self.agents.values(), key=lambda a: a["updated_at"], reverse=True)
             active = [a.copy() for a in agents if a["status"] != "stopped"]
             recent = [a.copy() for a in agents if a["status"] == "stopped"][:18]
+            storage = self.store.status()
             return {"run_id": self.run_id, "started_at": self.started.isoformat(), "now": now().isoformat(),
                     "source": "Live workers reviewing synthetic twin telemetry for five demo domains (education, finance, healthcare, legal, news)",
                     "agents": active + recent, "events": list(self.events)[:80], "minutes": list(self.minutes)[-300:],
-                    "forecast": self.forecast, "prescription": self.proposal, "storage": self.store.status(),
-                    "decisions": self.store.decisions()[-15:][::-1]}
+                    "forecast": self.forecast, "prescription": self.proposal,
+                    "storage": {"status": storage["status"]} if public else storage,
+                    "decisions": [] if public else self.store.decisions()[-15:][::-1]}
 
     def decide(self, proposal_id, decision):
         if decision not in ("approve", "reject") or not isinstance(proposal_id, str):
@@ -219,6 +223,26 @@ class LiveConsole:
 
 
 class Handler(BaseHTTPRequestHandler):
+    @property
+    def application(self):
+        return self.server
+
+    def state(self, surge):
+        state = self.application.console.snapshot()
+        if surge:
+            agents, events = surge.agent_map()
+            if agents:
+                state["agents"], state["events"] = agents, events
+        return state
+
+    def surge_summary(self, surge):
+        if surge:
+            return 200, surge.summary()
+        status = getattr(self.application, "surge_status", None)
+        if status:
+            return 200, {"status": status, "capabilities": {"chat": False, "decisions": False}}
+        return 404, {"error": "Surge is not enabled. Start with --surge."}
+
     def log_message(self, fmt, *args):
         pass
 
@@ -252,14 +276,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {"error": "Loopback access required."})
         url = urlsplit(self.path)
         path = url.path
-        surge = getattr(self.server, "surge", None)
+        surge = getattr(self.application, "surge", None)
         if path == "/api/state":
-            state = self.server.console.snapshot()
-            if surge:
-                agents, events = surge.agent_map()
-                if agents:
-                    state["agents"], state["events"] = agents, events
-            return self.reply(200, state)
+            return self.reply(200, self.state(surge))
         if path == "/api/agent-risk":
             try:
                 params = parse_qs(url.query, strict_parsing=True, keep_blank_values=True, max_num_fields=1)
@@ -270,18 +289,14 @@ class Handler(BaseHTTPRequestHandler):
                     as_of = datetime.fromisoformat(params["as_of"][0])
                     if as_of.utcoffset() is None or as_of.second or as_of.microsecond:
                         raise ValueError("Choose a whole replay minute with a time zone")
-                return self.reply(200, self.server.risk.snapshot(as_of))
+                snapshot = self.application.risk.snapshot(as_of)
             except (ValueError, OverflowError):
                 return self.reply(400, {"error": "Choose a whole UTC minute inside the scored replay."})
+            return self.reply(200, snapshot)
         if path == "/api/surge":
-            if not surge:
-                status = getattr(self.server, "surge_status", None)
-                if status:
-                    return self.reply(200, {"status": status, "capabilities": {"chat": False, "decisions": False}})
-                return self.reply(404, {"error": "Surge is not enabled. Start with --surge."})
-            return self.reply(200, surge.summary())
+            return self.reply(*self.surge_summary(surge))
         if path == "/health":
-            return self.reply(200, {"service": "sentinel-live", "run_id": self.server.console.run_id})
+            return self.reply(200, {"service": "sentinel-live", "run_id": self.application.console.run_id})
         assets = {"/": ("index.html", "text/html; charset=utf-8"), "/index.html": ("index.html", "text/html; charset=utf-8"),
                   "/live.js": ("live.js", "text/javascript; charset=utf-8"), "/live.css": ("live.css", "text/css; charset=utf-8"),
                   "/agent-graph.js": ("agent-graph.js", "text/javascript; charset=utf-8"),
@@ -330,9 +345,56 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, result)
 
 
+class PublicHandler(Handler):
+    """Visitor reads share the running models and see the demo worker feed."""
+    @property
+    def application(self):
+        return self.server.application
+
+    def local(self):
+        host, port = self.server.server_address[:2]
+        return self.headers.get("Host") == f"{host}:{port}"
+
+    def end_headers(self):
+        self.send_header("X-Sentinel-View", "public")
+        super().end_headers()
+
+    def state(self, surge):
+        # The operator Surge agent map can contain private conversation text.
+        state = self.application.console.snapshot(public=True)
+        state["access"] = "public"
+        state["events"] = [dict(e, message="The demo worker encountered an error.", data={})
+                           if e["type"] == "runtime_error" else e for e in state["events"]]
+        state["agents"] = [dict(a, message="The demo worker encountered an error.")
+                           if a["status"] == "error" else a for a in state["agents"]]
+        if state["prescription"]:
+            proposal = state["prescription"]
+            state["prescription"] = {k: proposal[k] for k in (
+                "id", "created_at", "workload_id", "action", "method", "title", "reason",
+                "evidence", "model", "forecast_origin") if k in proposal}
+            state["prescription"]["status"] = "advisory"
+        return state
+
+    def surge_summary(self, surge):
+        _, summary = super().surge_summary(surge)
+        fields = ("run_id", "source", "status", "clock", "paused", "seconds_per_hour",
+                  "cycle", "replayed", "outlook", "series", "inference_ms")
+        view = {key: summary[key] for key in fields if key in summary}
+        view.setdefault("status", "unavailable")
+        alerts = [e for e in summary.get("events", ()) if e.get("type") == "alert"
+                  and e.get("agent_id") == "stream_replayer"]
+        view.update(access="public", capabilities={"chat": False, "decisions": False},
+                    events=alerts, busy="", prescriptions=[])
+        return 200, view
+
+    def do_POST(self):
+        self.reply(405, {"error": "The public dashboard supports viewing only."})
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--visitor-ip", type=IPv4Address, help="Bind a separate visitor origin on this VPC address at port 8766")
     parser.add_argument("--bundle", type=Path, default=ROOT / "build/sentinel-dataset.zip")
     parser.add_argument("--journal", type=Path, default=ROOT / "build/live.sqlite3")
     parser.add_argument("--clickhouse-config", type=Path)
@@ -344,6 +406,9 @@ def main():
                        help="Run the read-only AgentLogs replay using this co-located Timestral interpreter")
     parser.add_argument("--surge-model-root", type=Path, help="Directory containing the pinned Timestral checkpoint")
     args = parser.parse_args()
+    if args.visitor_ip and (not args.visitor_ip.is_private or args.visitor_ip.is_unspecified
+                            or args.visitor_ip.is_link_local or args.visitor_ip.is_multicast):
+        parser.error("--visitor-ip must be a private unicast address")
     if args.surge_model_python and not (args.surge_model_root and args.clickhouse_config):
         parser.error("--surge-model-python requires --surge-model-root and --clickhouse-config")
     predictor = None
@@ -352,7 +417,11 @@ def main():
         predictor = partial(predict, json.loads(args.timestral_endpoint.read_text()), horizons=LIVE_HORIZONS)
     store = LiveStore(args.journal, args.clickhouse_config)
     console = LiveConsole(store, args.bundle, predictor)
-    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+    with ExitStack() as stack:
+        server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", args.port), Handler))
+        if args.visitor_ip:
+            visitor = stack.enter_context(ThreadingHTTPServer((str(args.visitor_ip), 8766), PublicHandler))
+            visitor.application = server
         server.console = console
         server.risk = RiskFeed(args.bundle)
         server.risk.start()
@@ -368,6 +437,9 @@ def main():
         signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=server.shutdown, daemon=True).start())
         console.start()
         try:
+            if args.visitor_ip:
+                threading.Thread(target=visitor.serve_forever, name="visitor-dashboard", daemon=True).start()
+                stack.callback(visitor.shutdown)
             server.serve_forever()
         finally:
             closing.set()

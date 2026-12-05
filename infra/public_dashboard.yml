@@ -1,0 +1,147 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Public HTTPS access to the private Sentinel dashboard visitor listener.
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id
+  HostSecurityGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+  DashboardHost:
+    Type: String
+  ArtifactBucket:
+    Type: String
+  ProxyKey:
+    Type: String
+Resources:
+  ProxyNetwork:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Reach the Sentinel visitor listener from the dashboard proxy
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 8766
+          ToPort: 8766
+          DestinationSecurityGroupId: !Ref HostSecurityGroup
+  VisitorIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref HostSecurityGroup
+      SourceSecurityGroupId: !GetAtt ProxyNetwork.GroupId
+      IpProtocol: tcp
+      FromPort: 8766
+      ToPort: 8766
+      Description: Dashboard Lambda to the visitor listener
+  ProxyLog:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}'
+      RetentionInDays: 7
+  ProxyRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: DashboardNetworkAndLogs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt ProxyLog.Arn
+              - Effect: Allow
+                Action:
+                  - ec2:CreateNetworkInterface
+                  - ec2:DescribeNetworkInterfaces
+                  - ec2:DescribeSubnets
+                  - ec2:DeleteNetworkInterface
+                  - ec2:AssignPrivateIpAddresses
+                  - ec2:UnassignPrivateIpAddresses
+                Resource: '*'
+              - Effect: Deny
+                Action: 'ec2:*'
+                Resource: '*'
+                Condition:
+                  ArnEquals:
+                    lambda:SourceFunctionArn: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}'
+  ProxyFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Ref AWS::StackName
+      Runtime: python3.12
+      Handler: public_proxy.lambda_handler
+      Code: {S3Bucket: !Ref ArtifactBucket, S3Key: !Ref ProxyKey}
+      Role: !GetAtt ProxyRole.Arn
+      Timeout: 12
+      MemorySize: 256
+      Environment:
+        Variables:
+          DASHBOARD_HOST: !Ref DashboardHost
+          DASHBOARD_PORT: '8766'
+      VpcConfig:
+        SecurityGroupIds: [!GetAtt ProxyNetwork.GroupId]
+        SubnetIds: [!Ref SubnetId]
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Ref AWS::StackName
+      ProtocolType: HTTP
+  Integration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: AWS_PROXY
+      IntegrationMethod: POST
+      IntegrationUri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ProxyFunction.Arn}/invocations'
+      PayloadFormatVersion: '2.0'
+      TimeoutInMillis: 13000
+  InvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ProxyFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/*/*'
+  HomeRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: 'GET /'
+      Target: !Sub 'integrations/${Integration}'
+  DashboardRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: 'GET /{path+}'
+      Target: !Sub 'integrations/${Integration}'
+  HeadHomeRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: 'HEAD /'
+      Target: !Sub 'integrations/${Integration}'
+  HeadDashboardRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: 'HEAD /{path+}'
+      Target: !Sub 'integrations/${Integration}'
+  Stage:
+    Type: AWS::ApiGatewayV2::Stage
+    DependsOn: [HomeRoute, DashboardRoute, HeadHomeRoute, HeadDashboardRoute, InvokePermission, VisitorIngress]
+    Properties:
+      ApiId: !Ref Api
+      StageName: '$default'
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 100
+        ThrottlingBurstLimit: 200
+Outputs:
+  DashboardUrl:
+    Value: !GetAtt Api.ApiEndpoint

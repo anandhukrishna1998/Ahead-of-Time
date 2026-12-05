@@ -110,6 +110,7 @@ class DashboardSurge:
         self.model = ModelWorker(model_python, model_root)
         self.lock, self.stop = threading.Lock(), threading.Event()
         self.stream, self.thread = None, None
+        self.cycle = 0
         self.status = "warming_up"
         self.events = deque(maxlen=30)
         self.alerted = {}
@@ -135,10 +136,16 @@ class DashboardSurge:
                     if self.stop.is_set():
                         return
                     self.stream = stream
+                    self.cycle += 1
+                    self.events.clear()
+                    self.alerted.clear()
                     self.status = "ready"
                 stream.run(on_error=lambda: self._set_status("unavailable"))
-                self._set_status("finished")
-                return
+                if self.stop.is_set():
+                    return
+                # The final forecast remains associated with the completed pass
+                # until the next pass has loaded its first Timestral forecast.
+                self._set_status("warming_up")
             except Exception:
                 if self.stop.is_set():
                     return
@@ -161,8 +168,8 @@ class DashboardSurge:
 
     def summary(self):
         with self.lock:
-            stream, status, events = self.stream, self.status, list(self.events)
-        result = {"status": status, "capabilities": {"chat": False, "decisions": False},
+            stream, status, events, cycle = self.stream, self.status, list(self.events), self.cycle
+        result = {"status": status, "cycle": cycle, "capabilities": {"chat": False, "decisions": False},
                   "source": "AgentLogs historical session replay", "seconds_per_hour": self.seconds_per_hour}
         if stream:
             latest = stream.latest()

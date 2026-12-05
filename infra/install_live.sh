@@ -2,6 +2,7 @@
 set -euo pipefail
 
 region=$1
+visitor_ip=$2
 base=/opt/sentinel-live
 release=$(pwd -P)
 service=sentinel-live.service
@@ -82,7 +83,7 @@ if not all(isinstance(config.get(key), str) and config[key] for key in ("host", 
 PY
 chown root:sentinel-live "$new_config"
 chmod 0640 "$new_config"
-cat > "$new_unit" <<'UNIT'
+cat > "$new_unit" <<UNIT
 [Unit]
 Description=Sentinel live agents and operator console
 Wants=network-online.target
@@ -91,7 +92,7 @@ After=network-online.target
 User=sentinel-live
 Group=sentinel-live
 WorkingDirectory=/opt/sentinel-live/current
-ExecStart=/opt/sentinel-live/venv/bin/python -m sentinel.live --port 8765 --bundle /opt/sentinel-live/current/build/sentinel-dataset.zip --journal /var/lib/sentinel-live/live.sqlite3 --clickhouse-config /etc/sentinel-live/clickhouse.json --timestral-endpoint /opt/sentinel-timestral/endpoint.json --surge-model-python /opt/sentinel-timestral/venv/bin/python --surge-model-root /opt/sentinel-timestral/models
+ExecStart=/opt/sentinel-live/venv/bin/python -m sentinel.live --port 8765 --visitor-ip $visitor_ip --bundle /opt/sentinel-live/current/build/sentinel-dataset.zip --journal /var/lib/sentinel-live/live.sqlite3 --clickhouse-config /etc/sentinel-live/clickhouse.json --timestral-endpoint /opt/sentinel-timestral/endpoint.json --surge-model-python /opt/sentinel-timestral/venv/bin/python --surge-model-root /opt/sentinel-timestral/models
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=HF_HUB_OFFLINE=1
 Environment=HF_HUB_DISABLE_TELEMETRY=1
@@ -112,7 +113,7 @@ UNIT
 chmod 0644 "$new_unit"
 
 ready() {
-    "$py" - "$1" <<'PY'
+    "$py" - "$1" "$visitor_ip" <<'PY'
 import json
 import sys
 import time
@@ -135,7 +136,9 @@ while time.monotonic() < deadline:
                 and all(len(surge.get("series", {}).get(s, {}).get("forecast", [])) == 24
                         for s in ("all", "claude-sonnet", "claude-opus", "gpt"))
                 and any(e["type"] == "tool_call" for e in state["events"])):
-            break
+            with opener.open(f"http://{sys.argv[2]}:8766/api/state", timeout=3) as response:
+                if response.headers.get("X-Sentinel-View") == "public" and json.load(response)["access"] == "public":
+                    break
     except (OSError, ValueError, KeyError):
         pass
     time.sleep(2)

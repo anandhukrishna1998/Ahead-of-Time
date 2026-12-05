@@ -28,8 +28,8 @@
 .sw-ev.alert { border-color: var(--amber); background: #2f2a1d; }
 .sw-who { font-size: 11.5px; color: var(--muted); font-weight: 600; } .sw-who time { font-weight: 400; color: var(--dim); margin-left: 4px; }
 .sw-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-.sw-risk-query { padding: 10px 16px; border-top: 1px solid var(--edge); }
-#sw-risk-question { text-align: left; color: var(--accent); font-size: 12px; }
+.sw-risk-query { display: grid; gap: 6px; padding: 10px 16px; border-top: 1px solid var(--edge); }
+.sw-risk-query button { text-align: left; color: var(--accent); font-size: 12px; }
 #sw-risk-answer { margin: 8px 0 0; font-size: 13px; overflow-wrap: anywhere; }
 .sw-ask { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--edge); }
 .sw-ask input { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--strong-edge); border-radius: 4px; background: var(--field); color: var(--ink); font: inherit; }

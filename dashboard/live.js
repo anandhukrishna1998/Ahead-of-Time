@@ -270,6 +270,7 @@ function drawChart() {
 }
 
 function renderReview(s) {
+  const visitor = s.access === "public";
   const p = s.prescription;
   const expired = p?.status === "pending" && Date.parse(s.now) >= Date.parse(p.created_at)+60000;
   const status = expired ? "expired" : p?.status || "waiting";
@@ -281,13 +282,14 @@ function renderReview(s) {
   text("proposal-title",p?.title || "Waiting for evidence");
   text("proposal-reason",p?.reason || "Recommendations will appear here as the runtime gathers evidence.");
   byId("evidence").replaceChildren(...(p?.evidence || []).map(x => element("li","evidence-item",x)));
-  byId("decision-controls").hidden = !p || status !== "pending";
+  byId("public-review-note").hidden = !visitor;
+  byId("decision-controls").hidden = visitor || !p || status !== "pending";
   text("approval-effect",p?.action === "monitor" ? "Approval records your choice to continue monitoring." : "Approval gives this workload priority in the coordinator’s review queue.");
   for (const b of byId("decision-controls").querySelectorAll("button")) {
-    b.disabled = posting || !online;
+    b.disabled = visitor || posting || !online;
     b.dataset.proposal = p?.id || "";
   }
-  const decisions = s.decisions || [];
+  const decisions = visitor ? [] : s.decisions || [];
   byId("history-panel").hidden = !decisions.length;
   byId("decisions").replaceChildren(...decisions.slice(0,12).map(d => element("li","",
     [time(d.decided_at || d.at || d.created_at),capital(d.decision || d.status),d.title || d.workload_id || d.id].filter(Boolean).join(" · "))));
@@ -300,6 +302,11 @@ function render(s) {
     text("pause-feed","Pause"); byId("decision-feedback").hidden = true;
   }
   snapshot = s;
+  if (s.access === "public" && document.documentElement.dataset.access !== "public") {
+    document.documentElement.dataset.access = "public";
+    document.dispatchEvent(new Event("sentinel-public"));
+  }
+  text("workspace-name", s.access === "public" ? "Public demo workspace" : "Sentinel workspace");
   if (selectedAgent && !s.agents.some(a => a.id === selectedAgent) &&
       !(frozenEvents || s.events).some(e => e.agent_id === selectedAgent || e.data?.to === selectedAgent)) {
     selectedAgent = "";
@@ -534,7 +541,7 @@ byId("workload-select").addEventListener("change",event => {
 byId("target-select").addEventListener("change",() => {if (snapshot) renderForecast(snapshot);});
 byId("decision-controls").addEventListener("click",async event => {
   const button = event.target.closest("button[data-decision]");
-  if (!button || !online || posting || !button.dataset.proposal) return;
+  if (!button || !online || posting || !button.dataset.proposal || snapshot?.access === "public") return;
   const requested = {id:button.dataset.proposal,decision:button.dataset.decision};
   posting = true; renderReview(snapshot);
   const feedback = byId("decision-feedback");

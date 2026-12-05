@@ -43,7 +43,7 @@
       <a class="nav-link" href="#review" title="Review Queue"><svg class="nav-icon" aria-hidden="true"><use href="#i-review"/></svg><span class="nav-label">Review Queue</span></a>
       <a class="nav-link" href="#overview" title="Overview"><svg class="nav-icon" aria-hidden="true"><use href="#i-dashboard"/></svg><span class="nav-label">Overview</span></a>
     </nav>
-    <div class="sidebar-bottom"><div class="workspace-identity"><strong aria-hidden="true">S</strong><span>Sentinel workspace</span></div></div>
+    <div class="sidebar-bottom"><div class="workspace-identity"><strong aria-hidden="true">S</strong><span id="workspace-name">Sentinel workspace</span></div></div>
   </aside>
   <button class="mobile-backdrop" id="nav-backdrop" hidden aria-label="Close navigation" tabindex="-1"></button>
   <div class="main-shell">
@@ -171,6 +171,7 @@
       <div class="review-content"><div><h3 id="proposal-title">Waiting for evidence</h3><p id="proposal-reason">Recommendations will appear here as the runtime gathers evidence.</p><ul id="evidence"></ul></div>
       <div class="decision-controls" id="decision-controls" hidden><p id="approval-effect"></p><div><button type="button" class="primary" data-decision="approve">Approve</button><button type="button" class="quiet" data-decision="reject">Reject</button></div></div></div>
       <p class="decision-feedback" id="decision-feedback" role="status" hidden></p>
+      <p class="decision-feedback" id="public-review-note" hidden>Operators review and approve recommendations in the private console.</p>
       <details class="decision-history" id="history-panel" hidden><summary>Decision history</summary><ol id="decisions"></ol></details>
     </section>
     <footer><span><i class="light"></i><span id="storage">Checking telemetry storage…</span></span><span>All times in UTC</span></footer>
