@@ -1,0 +1,18 @@
+{
+  "calibration_session_minutes": 25174.533,
+  "calibration_sessions": 2524,
+  "calibration_tool_calls": 151928,
+  "calls_per_session_minute": 6.034988,
+  "method": "completed sessions with logged tool calls; tool_category() mapping; calls / session minutes",
+  "population_incident_rate": 0.043231,
+  "population_sessions": 635886,
+  "risky_tool_call_share": 0.009939,
+  "source": "AgentLogs release 1.0-20261008: agent_sessions (all 3 shards) + agent_session_logs shards 00000-00001 of 00505, RISEN Lab, CC BY 4.0",
+  "tool_counts": {
+    "edit": 14162,
+    "other": 45258,
+    "planning": 5978,
+    "read": 34201,
+    "shell": 52329
+  }
+}

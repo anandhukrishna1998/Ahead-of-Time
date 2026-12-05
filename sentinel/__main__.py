@@ -14,6 +14,9 @@ def main():
         command = commands.add_parser(name)
         if name in {"prepare", "load"}:
             command.add_argument("--bundle", type=Path, default=Path("build/sentinel-dataset.zip"))
+        if name == "prepare":
+            command.add_argument("--calibration", type=Path, default=None,
+                                 help="replay profile JSON, e.g. sentinel/history/calibration.json")
         if name != "prepare":
             command.add_argument("--config", type=Path, default=Path("clickhouse.local.json"))
         if name == "features":
@@ -23,7 +26,7 @@ def main():
             command.add_argument("--minutes", type=int, default=120)
     args = parser.parse_args()
     if args.command == "prepare":
-        print(json.dumps(prepare(args.bundle), indent=2))
+        print(json.dumps(prepare(args.bundle, args.calibration), indent=2))
         return
     with connect(args.config) as client:
         if args.command == "check":

@@ -1,91 +1,92 @@
--- Build the regular-grid target series that Timestral reads.
--- Every hour (or day) from first to last observation gets a row, zeros included.
+-- Build agentlogs.forecast_input: the one model-ready table Timestral reads.
+-- Every hour from first to last session gets a row for each series, zeros included.
 
-TRUNCATE TABLE IF EXISTS sentinel.sessions_hourly;
+TRUNCATE TABLE IF EXISTS agentlogs.forecast_input;
 
-INSERT INTO sentinel.sessions_hourly
+INSERT INTO agentlogs.forecast_input
 WITH
     bounds AS (
         SELECT toStartOfHour(min(created_at)) AS lo, toStartOfHour(max(created_at)) AS hi
-        FROM sentinel.agentlogs_sessions
+        FROM agentlogs.sessions
     ),
     grid AS (
-        SELECT s.series_id, (SELECT lo FROM bounds) + toIntervalHour(n.number) AS bucket
+        SELECT s.series_id, (SELECT lo FROM bounds) + toIntervalHour(n.number) AS ts
         FROM numbers(assumeNotNull(toUInt64(dateDiff('hour', (SELECT lo FROM bounds), (SELECT hi FROM bounds)) + 1))) AS n
-        CROSS JOIN (
-            SELECT DISTINCT model_family AS series_id FROM sentinel.agentlogs_sessions
-            UNION ALL SELECT 'all'
-        ) AS s
+        CROSS JOIN (SELECT arrayJoin(['all', 'claude-sonnet', 'claude-opus', 'gpt']) AS series_id) AS s
     ),
-    agg AS (
+    sess AS (
         SELECT
             series_id,
-            toStartOfHour(created_at)                       AS bucket,
-            count()                                         AS sessions,
-            sum(is_failed)                                  AS failed,
-            sum(is_cancelled)                               AS cancelled,
-            sum(is_timed_out)                               AS timed_out,
-            countIf(error_category = 'rate_limit')          AS rate_limited,
-            countIf(error_category = 'quota_exhausted')     AS quota_exhausted,
-            sum(premium_requests)                           AS premium_requests,
-            avgOrNull(duration_s)                           AS avg_duration_s
-        FROM sentinel.agentlogs_sessions
+            toStartOfHour(created_at)                   AS ts,
+            count()                                     AS sessions,
+            sum(is_failed)                              AS failed,
+            sum(is_timed_out)                           AS timed_out,
+            sum(is_cancelled)                           AS cancelled,
+            countIf(error_category = 'rate_limit')      AS rate_limited,
+            countIf(error_category = 'quota_exhausted') AS quota_exhausted,
+            countIf(error_category = 'git_conflict')    AS git_conflict,
+            countIf(error_category = 'agent_error')     AS agent_error,
+            countIf(error_category = 'internal_error')  AS internal_error,
+            sum(premium_requests)                       AS premium_requests,
+            avgOrNull(duration_s)                       AS avg_duration_s
+        FROM agentlogs.sessions
         ARRAY JOIN [model_family, 'all'] AS series_id
-        GROUP BY series_id, bucket
+        GROUP BY series_id, ts
+    ),
+    calls AS (
+        SELECT
+            series_id,
+            toStartOfHour(event_ts)                     AS ts,
+            count()                                     AS tool_calls,
+            countIf(flag_network + flag_credential_path + flag_privilege
+                    + flag_force_push + flag_destructive > 0) AS risky_tool_calls
+        FROM agentlogs.tool_calls
+        ARRAY JOIN [multiIf(lower(model) LIKE '%opus%', 'claude-opus',
+                            lower(model) LIKE '%sonnet%', 'claude-sonnet',
+                            lower(model) LIKE '%gpt%' OR lower(model) LIKE '%codex%', 'gpt',
+                            'other'), 'all'] AS series_id
+        GROUP BY series_id, ts
     )
 SELECT
     g.series_id,
-    toDateTime(g.bucket, 'UTC')                             AS bucket,
-    a.sessions,
-    a.failed,
-    a.cancelled,
-    a.timed_out,
-    a.rate_limited,
-    a.quota_exhausted,
-    a.failed + a.timed_out                                  AS incidents,
-    if(a.sessions = 0, 0, (a.failed + a.timed_out) / a.sessions) AS failure_rate,
-    a.premium_requests,
-    ifNull(a.avg_duration_s, 0)                             AS avg_duration_s
+    toDateTime(g.ts, 'UTC')                                         AS ts,
+    if(g.ts >= toDateTime('2026-09-01 00:00:00', 'UTC'), 'holdout', 'train') AS split,
+    s.failed + s.timed_out                                          AS incidents,
+    s.failed,
+    s.timed_out,
+    s.sessions,
+    s.cancelled,
+    s.rate_limited,
+    s.quota_exhausted,
+    s.git_conflict,
+    s.agent_error,
+    s.internal_error,
+    if(s.sessions = 0, 0, (s.failed + s.timed_out) / s.sessions)    AS failure_rate,
+    s.premium_requests,
+    ifNull(s.avg_duration_s, 0)                                     AS avg_duration_s,
+    c.tool_calls,
+    c.risky_tool_calls,
+    toHour(g.ts)                                                    AS hour_of_day,
+    toDayOfWeek(g.ts)                                               AS day_of_week,
+    toDayOfWeek(g.ts) >= 6                                          AS is_weekend
 FROM grid AS g
-LEFT JOIN agg AS a ON a.series_id = g.series_id AND a.bucket = g.bucket
+LEFT JOIN sess  AS s ON s.series_id = g.series_id AND s.ts = g.ts
+LEFT JOIN calls AS c ON c.series_id = g.series_id AND c.ts = g.ts
 SETTINGS join_use_nulls = 0;
 
-TRUNCATE TABLE IF EXISTS sentinel.tool_calls_daily;
+-- Compatibility views in sentinel for code on feature/sentinel-mvp, which still reads these names.
+-- They hold no data; drop them once that code reads agentlogs.* directly.
+CREATE DATABASE IF NOT EXISTS sentinel;
 
-INSERT INTO sentinel.tool_calls_daily
-WITH
-    bounds AS (SELECT toDate(min(event_ts)) AS lo, toDate(max(event_ts)) AS hi FROM sentinel.agentlogs_tool_calls),
-    grid AS (
-        SELECT s.series_id, (SELECT lo FROM bounds) + n.number AS bucket
-        FROM numbers(assumeNotNull(toUInt64(dateDiff('day', (SELECT lo FROM bounds), (SELECT hi FROM bounds)) + 1))) AS n
-        CROSS JOIN (
-            SELECT DISTINCT tool_category AS series_id FROM sentinel.agentlogs_tool_calls
-            UNION ALL SELECT 'all'
-        ) AS s
-    ),
-    agg AS (
-        SELECT
-            series_id,
-            toDate(event_ts)                                AS bucket,
-            count()                                         AS tool_calls,
-            uniqExact(session_id)                           AS sessions,
-            countIf(flag_network + flag_credential_path + flag_privilege
-                    + flag_force_push + flag_destructive > 0) AS risky_calls,
-            sum(flag_network)                               AS network_calls,
-            sum(flag_credential_path)                       AS credential_calls,
-            sum(flag_privilege)                             AS privilege_calls,
-            sum(flag_destructive)                           AS destructive_calls
-        FROM sentinel.agentlogs_tool_calls
-        ARRAY JOIN [tool_category, 'all'] AS series_id
-        GROUP BY series_id, bucket
-    )
-SELECT g.series_id, g.bucket, a.tool_calls, a.sessions, a.risky_calls,
-       a.network_calls, a.credential_calls, a.privilege_calls, a.destructive_calls
-FROM grid AS g
-LEFT JOIN agg AS a ON a.series_id = g.series_id AND a.bucket = g.bucket
-SETTINGS join_use_nulls = 0;
+CREATE OR REPLACE VIEW sentinel.sessions_hourly AS
+SELECT series_id, ts AS bucket, sessions, failed, cancelled, timed_out, rate_limited, quota_exhausted,
+       incidents, failure_rate, premium_requests, avg_duration_s
+FROM agentlogs.forecast_input;
 
--- Train / holdout split for the backtest: the model never sees September 2026.
 CREATE OR REPLACE VIEW sentinel.sessions_hourly_split AS
-SELECT *, if(bucket >= toDateTime('2026-09-01 00:00:00', 'UTC'), 'holdout', 'train') AS split
-FROM sentinel.sessions_hourly;
+SELECT series_id, ts AS bucket, split, sessions, failed, cancelled, timed_out, rate_limited, quota_exhausted,
+       incidents, failure_rate, premium_requests, avg_duration_s
+FROM agentlogs.forecast_input;
+
+CREATE OR REPLACE VIEW sentinel.agentlogs_tool_calls AS
+SELECT * FROM agentlogs.tool_calls;

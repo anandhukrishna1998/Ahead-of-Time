@@ -1,9 +1,9 @@
--- Sentinel ClickHouse schema. Statements are separated by ";" on their own line end.
+-- AgentLogs history schema (database: agentlogs). Statements are separated by ";" on their own line end.
 -- Raw (cleaned) tables -----------------------------------------------------------
 
-CREATE DATABASE IF NOT EXISTS sentinel;
+CREATE DATABASE IF NOT EXISTS agentlogs;
 
-CREATE TABLE IF NOT EXISTS sentinel.agentlogs_sessions
+CREATE TABLE IF NOT EXISTS agentlogs.sessions
 (
     session_id        String,
     created_at        DateTime64(3, 'UTC'),
@@ -28,7 +28,7 @@ ENGINE = MergeTree
 PARTITION BY toYYYYMM(created_at)
 ORDER BY (model_family, created_at);
 
-CREATE TABLE IF NOT EXISTS sentinel.agentlogs_tool_calls
+CREATE TABLE IF NOT EXISTS agentlogs.tool_calls
 (
     event_id              String,
     session_id            String,
@@ -49,73 +49,35 @@ ENGINE = MergeTree
 PARTITION BY toYYYYMM(event_ts)
 ORDER BY (session_id, event_ts, entry_index, call_index);
 
--- Target series for Timestral (rebuilt by features.sql) --------------------------
+-- One model-ready table for Timestral: target + covariates + split, one row per series per hour.
 
-CREATE TABLE IF NOT EXISTS sentinel.sessions_hourly
+CREATE TABLE IF NOT EXISTS agentlogs.forecast_input
 (
-    series_id         LowCardinality(String),   -- model_family, or 'all'
-    bucket            DateTime('UTC'),
-    sessions          UInt64,
-    failed            UInt64,
-    cancelled         UInt64,
-    timed_out         UInt64,
-    rate_limited      UInt64,
-    quota_exhausted   UInt64,
-    incidents         UInt64,                   -- failed + timed_out  (main target)
-    failure_rate      Float64,                  -- incidents / sessions, 0 when no sessions
-    premium_requests  Float64,
-    avg_duration_s    Float64
+    series_id         LowCardinality(String),   -- all, claude-sonnet, claude-opus, gpt
+    ts                DateTime('UTC'),          -- start of the hour
+    split             LowCardinality(String),   -- train (< 2026-09-01) or holdout
+    -- target
+    incidents         UInt32,                   -- failed + timed_out sessions started this hour
+    -- target parts
+    failed            UInt32,
+    timed_out         UInt32,
+    -- past covariates (known only after the hour)
+    sessions          UInt32,
+    cancelled         UInt32,
+    rate_limited      UInt32,
+    quota_exhausted   UInt32,
+    git_conflict      UInt32,
+    agent_error       UInt32,
+    internal_error    UInt32,
+    failure_rate      Float32,                  -- incidents / sessions, 0 if no sessions
+    premium_requests  Float32,
+    avg_duration_s    Float32,
+    tool_calls        UInt32,                   -- from the 2 sampled log shards only
+    risky_tool_calls  UInt32,
+    -- future-known covariates (calendar)
+    hour_of_day       UInt8,
+    day_of_week       UInt8,                    -- 1 = Monday
+    is_weekend        UInt8
 )
 ENGINE = MergeTree
-ORDER BY (series_id, bucket);
-
-CREATE TABLE IF NOT EXISTS sentinel.tool_calls_daily
-(
-    series_id         LowCardinality(String),   -- tool_category, or 'all'
-    bucket            Date,
-    tool_calls        UInt64,
-    sessions          UInt64,
-    risky_calls       UInt64,                   -- any flag_* set
-    network_calls     UInt64,
-    credential_calls  UInt64,
-    privilege_calls   UInt64,
-    destructive_calls UInt64
-)
-ENGINE = MergeTree
-ORDER BY (series_id, bucket);
-
--- Forecasts and agent outputs (written by the app) -------------------------------
-
-CREATE TABLE IF NOT EXISTS sentinel.forecasts
-(
-    forecast_id   String,
-    created_at    DateTime64(3, 'UTC') DEFAULT now64(3),
-    model_id      LowCardinality(String),       -- e.g. timestral-28m
-    source_table  LowCardinality(String),       -- e.g. sessions_hourly
-    series_id     LowCardinality(String),
-    target        LowCardinality(String),       -- e.g. incidents
-    origin_ts     DateTime('UTC'),              -- last observed bucket used
-    horizon_step  UInt16,
-    target_ts     DateTime('UTC'),
-    q10           Float64,
-    q50           Float64,
-    q90           Float64,
-    q95           Nullable(Float64),
-    is_backtest   UInt8,
-    trace_id      String DEFAULT ''
-)
-ENGINE = MergeTree
-ORDER BY (source_table, series_id, target, origin_ts, horizon_step);
-
-CREATE TABLE IF NOT EXISTS sentinel.agent_outputs
-(
-    run_id      String,
-    trace_id    String,
-    created_at  DateTime64(3, 'UTC') DEFAULT now64(3),
-    agent       LowCardinality(String),         -- orchestrator, data, forecast, critic, drafter
-    kind        LowCardinality(String),         -- plan, evidence, proposal, critique, approval
-    status      LowCardinality(String),         -- pending, approved, rejected
-    payload     String                          -- JSON
-)
-ENGINE = MergeTree
-ORDER BY (run_id, created_at);
+ORDER BY (series_id, ts);

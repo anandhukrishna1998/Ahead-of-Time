@@ -22,12 +22,19 @@ def archive_member(archive, name, data):
     archive.writestr(member, data)
 
 
-def prepare(path: Path):
+def prepare(path: Path, calibration: Path | None = None):
     tables = {name: [] for name in TABLES}
     upstream = add_agentlogs(tables)
-    add_scenarios(tables, upstream["calibration"])
+    profile = upstream["calibration"]
+    if calibration is not None:
+        # Optional real-scale replay profile (sentinel/history/calibrate.py). Without it the
+        # bundle, and its dataset ID, are identical to the sample-calibrated default.
+        profile = json.loads(calibration.read_text(encoding="utf-8"))
+    add_scenarios(tables, profile)
     tables["agent_events"].sort(key=lambda row: (row["scenario_id"], row["event_ts"], row["event_id"]))
     manifest = {"format": 1, "agentlogs": upstream, "tables": {}}
+    if calibration is not None:
+        manifest["replay_calibration"] = profile
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, suffix=".zip") as tmp:
         temp = Path(tmp.name)

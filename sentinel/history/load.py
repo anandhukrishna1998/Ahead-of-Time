@@ -18,7 +18,9 @@ import pyarrow.parquet as pq
 ROOT = Path(__file__).resolve().parents[2]
 CLEAN = ROOT / "data" / "clean"
 HERE = Path(__file__).resolve().parent
-TABLES = ["agentlogs_sessions", "agentlogs_tool_calls"]
+DB = "agentlogs"
+# ClickHouse table -> clean parquet file written by prepare.py
+TABLES = {"sessions": "agentlogs_sessions", "tool_calls": "agentlogs_tool_calls"}
 BATCH_ROWS = 100_000
 
 
@@ -78,7 +80,7 @@ class Cloud:
 
         pf = pq.ParquetFile(path)
         for i, batch in enumerate(pf.iter_batches(batch_size=BATCH_ROWS)):
-            self.client.insert_arrow(table, pa.Table.from_batches([batch]), database="sentinel")
+            self.client.insert_arrow(table, pa.Table.from_batches([batch]), database=DB)
             print(f"  {table}: batch {i + 1} ({batch.num_rows:,} rows)")
 
 
@@ -97,7 +99,7 @@ class Local:
 
     def load(self, table: str, path: Path) -> None:
         cols = ", ".join(pq.read_schema(path).names)
-        self.s.query(f"INSERT INTO sentinel.{table} ({cols}) SELECT {cols} FROM file('{path}', Parquet)")
+        self.s.query(f"INSERT INTO {DB}.{table} ({cols}) SELECT {cols} FROM file('{path}', Parquet)")
 
 
 def main() -> None:
@@ -112,20 +114,20 @@ def main() -> None:
         db.run(sql)
 
     for table in TABLES:
-        path = CLEAN / f"{table}.parquet"
+        path = CLEAN / f"{TABLES[table]}.parquet"
         if not path.exists():
             raise SystemExit(f"{path} missing: run python -m sentinel.history.prepare first")
         print(f"Loading {table} ...")
-        db.run(f"TRUNCATE TABLE sentinel.{table}")
+        db.run(f"TRUNCATE TABLE {DB}.{table}")
         db.load(table, path)
 
     print("Building target series ...")
     for sql in statements(HERE / "features.sql"):
         db.run(sql)
 
-    for table in TABLES + ["sessions_hourly", "tool_calls_daily"]:
-        n = db.query(f"SELECT count() FROM sentinel.{table}")[0][0]
-        print(f"  sentinel.{table}: {int(n):,} rows")
+    for table in [*TABLES, "forecast_input"]:
+        n = db.query(f"SELECT count() FROM {DB}.{table}")[0][0]
+        print(f"  {DB}.{table}: {int(n):,} rows")
 
 
 if __name__ == "__main__":

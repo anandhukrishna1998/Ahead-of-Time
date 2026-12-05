@@ -21,3 +21,5 @@ sentinel.egg-info/
 data/raw/
 data/clean/
 data/chdb/
+data/models/
+data/experiments/*.parquet
