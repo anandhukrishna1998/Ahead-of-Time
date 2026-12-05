@@ -30,20 +30,13 @@ class PublicProxyTest(unittest.TestCase):
                     self.assertIn(result["statusCode"], (404, 405))
             fetch.assert_not_called()
 
-    def test_valid_historical_cutoff_normalized_and_others_rejected_before_forward(self):
-        requests = [("/live.css", "x=y"), ("/api/state", "as_of=2026-10-13T10%3A25Z"),
-                    ("/api/agent-risk", "as_of=2026-10-13T10%3A25%3A01Z"),
-                    ("/api/agent-risk", "as_of=2026-10-13T10%3A25Z&as_of=2026-10-13T11%3A01Z"),
-                    ("/api/agent-risk", "as_of=2026-10-13T10%3A25%0d%0aHost%3Abad"),
-                    ("/api/agent-risk", "as_of=" + "Z" * 113)]
+    def test_unexpected_queries_rejected_before_forward(self):
+        requests = [("/live.css", "x=y"), ("/api/state", "as_of=2026-10-13T10%3A25Z")]
         with patch.object(proxy, "fetch", return_value=(200, b'{"status":"ready"}')) as fetch:
             for path, query in requests:
                 with self.subTest(path=path, query=query):
                     self.assertEqual(proxy.lambda_handler(event(path, query=query), None)["statusCode"], 400)
             fetch.assert_not_called()
-            result = proxy.lambda_handler(event("/api/agent-risk", query="as_of=2026-10-13T13%3A01%3A00.000%2B02%3A00"), None)
-            self.assertEqual(result["statusCode"], 200)
-            fetch.assert_called_once_with("/api/agent-risk?as_of=2026-10-13T11%3A01%3A00%2B00%3A00")
 
     def test_private_origin_and_diagnostic_bodies_are_never_returned(self):
         for path in ("/api/state", "/api/surge"):
@@ -53,10 +46,6 @@ class PublicProxyTest(unittest.TestCase):
                     result = proxy.lambda_handler(event(path), None)
                     self.assertGreaterEqual(result["statusCode"], 500)
                     self.assertNotIn("private message", result["body"])
-        with patch.object(proxy, "fetch", return_value=(400, b"private details")):
-            result = proxy.lambda_handler(event("/api/agent-risk"), None)
-            self.assertEqual(result["statusCode"], 400)
-            self.assertNotIn("private details", result["body"])
 
     @patch.dict("os.environ", {"DASHBOARD_HOST": "10.0.2.3"})
     @patch("infra.public_proxy.http.client.HTTPConnection")

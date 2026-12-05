@@ -42,7 +42,6 @@ class PublicViewTest(unittest.TestCase):
         self.assertEqual(state["prescription"], {"title": "Review", "status": "advisory"})
         for path in ("/api/decisions", "/api/surge/decisions", "/api/surge/chat"):
             self.assertEqual(self.request("POST", path)[0], 405)
-        self.assertEqual(self.request("GET", "/api/risk-observability")[0], 404)
         self.console.decide.assert_not_called()
 
     def test_private_chat_and_approvals_do_not_enter_surge_view(self):

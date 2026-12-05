@@ -5,7 +5,6 @@ import json
 import logging
 import signal
 import threading
-import time
 import uuid
 from collections import defaultdict, deque
 from contextlib import ExitStack
@@ -14,7 +13,7 @@ from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv4Address
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 from .live_agents import LiveAgents
 from .live_store import LiveStore
@@ -96,75 +95,6 @@ def prescribe_live(rows, cutoff):
     return {"id": "review_" + sha256(key.encode()).hexdigest()[:20], "created_at": cutoff.isoformat(),
             "status": "pending", "workload_id": workload, "action": action, "method": "rules",
             "title": title, "reason": reason, "evidence": evidence}
-
-
-class RiskFeed:
-    """Fit the replay model once, without blocking HTTP or the live workers."""
-    def __init__(self, bundle, forecast_provider=None, observer=None):
-        self.bundle = bundle
-        self.forecast_provider = forecast_provider
-        self.observer = observer
-        self.closing = threading.Event()
-        self.model = None
-        self.status = "warming_up"
-        self.lock = threading.Lock()
-
-    def start(self):
-        threading.Thread(target=self._load, name="agent-risk", daemon=True).start()
-
-    def _load(self):
-        from .agent_risk import AgentRisk
-        retry_seconds = 15
-        while not self.closing.is_set():
-            started = time.monotonic()
-            forecast_failed = False
-
-            def forecast(scenarios):
-                nonlocal forecast_failed
-                before = time.monotonic()
-                try:
-                    return self.forecast_provider(scenarios)
-                except Exception as error:
-                    forecast_failed = True
-                    logging.warning("Risk Timestral unavailable (%s)", type(error).__name__)
-                    if self.observer:
-                        self.observer.timestral(status="error", elapsed_ms=(time.monotonic() - before) * 1000,
-                                                forecast_count=0)
-                    return {}
-
-            try:
-                model = AgentRisk(self.bundle, forecast_provider=forecast if self.forecast_provider else None)
-            except Exception:
-                logging.exception("Could not initialize the agent risk replay")
-                with self.lock:
-                    self.status = "unavailable"
-                if self.observer:
-                    self.observer.fit(status="error", elapsed_ms=(time.monotonic() - started) * 1000,
-                                      timestral_used=False, evaluation={})
-                return
-            with self.lock:
-                if self.model is not None:
-                    model.started = self.model.started
-                self.model = model
-            if self.observer:
-                used = model.model["timestral_used"]
-                self.observer.fit(status="ready" if used else "degraded", timestral_used=used,
-                                  elapsed_ms=(time.monotonic() - started) * 1000, evaluation=model.evaluation,
-                                  forecast_stats=getattr(self.forecast_provider, "statistics", {}))
-            if not forecast_failed or self.closing.wait(retry_seconds):
-                return
-            retry_seconds = min(300, retry_seconds * 2)
-
-    def snapshot(self, as_of=None):
-        with self.lock:
-            model = self.model
-            if model is None:
-                return {"status": self.status, "agents": [], "horizon_minutes": 10}
-        started = time.monotonic()
-        snapshot = model.snapshot_at(as_of) if as_of is not None else model.snapshot()
-        if self.observer:
-            self.observer.score(snapshot, elapsed_ms=(time.monotonic() - started) * 1000)
-        return snapshot
 
 
 def start_full_surge(server, closing):
@@ -381,23 +311,6 @@ class Handler(BaseHTTPRequestHandler):
         surge = getattr(self.application, "surge", None)
         if path == "/api/state":
             return self.reply(200, self.state(surge))
-        if path == "/api/risk-observability" and self.operator:
-            observer = self.application.risk.observer
-            return self.reply(200, observer.status() if observer else {"status": "disabled"})
-        if path == "/api/agent-risk":
-            try:
-                params = parse_qs(url.query, strict_parsing=True, keep_blank_values=True, max_num_fields=1)
-                if set(params) - {"as_of"}:
-                    raise ValueError("Unknown agent risk parameter")
-                as_of = None
-                if "as_of" in params:
-                    as_of = datetime.fromisoformat(params["as_of"][0])
-                    if as_of.utcoffset() is None or as_of.second or as_of.microsecond:
-                        raise ValueError("Choose a whole replay minute with a time zone")
-                snapshot = self.application.risk.snapshot(as_of)
-            except (ValueError, OverflowError):
-                return self.reply(400, {"error": "Choose a whole UTC minute inside the scored replay."})
-            return self.reply(200, snapshot)
         if path == "/api/surge":
             return self.reply(*self.surge_summary(surge))
         if path == "/health":
@@ -406,7 +319,6 @@ class Handler(BaseHTTPRequestHandler):
                   "/live.js": ("live.js", "text/javascript; charset=utf-8"), "/live.css": ("live.css", "text/css; charset=utf-8"),
                   "/agent-graph.js": ("agent-graph.js", "text/javascript; charset=utf-8"),
                   "/explorer.js": ("explorer.js", "text/javascript; charset=utf-8"),
-                  "/risk.js": ("risk.js", "text/javascript; charset=utf-8"),
                   "/surge-widget.js": ("surge-widget.js", "text/javascript; charset=utf-8"),
                   "/surge-widget.css": ("surge-widget.css", "text/css; charset=utf-8")}
         if path not in assets:
@@ -513,8 +425,6 @@ def main():
     parser.add_argument("--bundle", type=Path, default=ROOT / "build/sentinel-dataset.zip")
     parser.add_argument("--journal", type=Path, default=ROOT / "build/live.sqlite3")
     parser.add_argument("--clickhouse-config", type=Path)
-    parser.add_argument("--timestral-endpoint", type=Path, help="Private endpoint descriptor inside the AWS VPC")
-    parser.add_argument("--langfuse-config", type=Path, help="Private risk observability credentials file")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--surge", action="store_true",
                        help="Run the full Surge replay with Mistral agents using the local integration settings")
@@ -527,11 +437,6 @@ def main():
         parser.error("--visitor-ip must be a private unicast address")
     if args.surge_model_python and not (args.surge_model_root and args.clickhouse_config):
         parser.error("--surge-model-python requires --surge-model-root and --clickhouse-config")
-    risk_predictor = None
-    if args.timestral_endpoint:
-        from .risk_timestral import RiskTimestral
-        endpoint = json.loads(args.timestral_endpoint.read_text())
-        risk_predictor = RiskTimestral(endpoint)
     store = LiveStore(args.journal, args.clickhouse_config)
     console = LiveConsole(store, args.bundle)
     with ExitStack() as stack:
@@ -540,14 +445,6 @@ def main():
             visitor = stack.enter_context(ThreadingHTTPServer((str(args.visitor_ip), 8766), PublicHandler))
             visitor.application = server
         server.console = console
-        observer = None
-        if args.langfuse_config:
-            from .risk_observability import RiskObserver
-            observer = RiskObserver.from_file(args.langfuse_config)
-            stack.callback(observer.close)
-        server.risk = RiskFeed(args.bundle, risk_predictor, observer)
-        stack.callback(server.risk.closing.set)
-        server.risk.start()
         server.surge = None
         closing = threading.Event()
         if args.surge:
