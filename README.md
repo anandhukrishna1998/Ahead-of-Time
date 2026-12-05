@@ -58,14 +58,14 @@ python -m sentinel.live --port 8001 --surge
 
 | In the dashboard | What you see |
 | --- | --- |
-| **Surge Forecast** (sidebar) | The next 24 hours of agent sessions per model family (all, Claude Sonnet, Claude Opus, GPT): observed line, Timestral q10–q90 band and median, the surge threshold, and a Normal / Surge possible / Surge expected badge. Re-forecast every simulated hour. |
+| **Surge Forecast** (sidebar) | Hourly session counts for all families, Claude Sonnet, Claude Opus and GPT. The summary and alerts use the next 24 hours. Expand a chart to explore up to seven days of observations and 48 hours of forecasts, with a median, a q10–q90 band and the surge threshold. |
 | **Ask the agents** (top bar, every page) | Chat with the orchestrator, or write `@forecaster` / `@analyst` to ask one agent directly. Hand-offs between agents and their answers appear as they happen. When a q90 forecast crosses the threshold, the agents investigate on their own and post an alert. |
 | **Prescriptions** (Surge Forecast) | The action the agents propose for the peak (for example raise quota headroom or reroute overflow), with q50 and q90. A validator checks the numbers against the live forecast; nothing applies until you click **Approve**. |
 | **Agent Map** (sidebar) | The six Surge agents and their messages: orchestrator, forecaster and impact analyst (Mistral Large 4), plus the stream replayer, validator and approval gate. |
 
 How it works: the real AgentLogs sessions of September 2026 replay into `agentlogs.live_sessions` (one simulated hour
 every 10 s); the materialized view `agentlogs.live_hourly_mv` keeps hourly counts; each closed hour Timestral-28M
-writes a 24 h forecast to `agentlogs.live_forecasts`. A surge is an hour above the 95th percentile of the training
+writes a 48 h forecast to `agentlogs.live_forecasts`. A surge is an hour above the 95th percentile of the training
 history. On real data Timestral catches 95% of surge hours 1–6 h ahead with about 30% typical error, against 34% for
 the best naive rule (`python -m sentinel.experiments.covariate_backtest targets`). The replay pauses while the agents
 deliberate. Each conversation is one Langfuse trace with every Mistral call (tokens, cost, latency) and tool call;

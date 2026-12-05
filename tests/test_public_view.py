@@ -46,13 +46,19 @@ class PublicViewTest(unittest.TestCase):
 
     def test_private_chat_and_approvals_do_not_enter_surge_view(self):
         alert = {"agent_id": "stream_replayer", "type": "alert", "text": "Demand above threshold"}
+        chart = {"threshold": 38, "past": [[i, 1] for i in range(168)],
+                 "forecast": [[i, 2, 3, 4] for i in range(48)]}
         self.surge.summary.return_value = {
             "status": "ready", "cycle": 2, "outlook": {"horizon_hours": 24},
-            "events": [alert, {"agent_id": "operator", "type": "user_message", "text": "private question"}],
+            "detail": {"gpt": dict(chart, conversation="private")},
+            "events": [dict(alert, prescription="private"), {"agent_id": "operator", "type": "user_message", "text": "private question"}],
             "prescriptions": [{"rationale": "private"}], "busy": "operator question",
         }
         status, view = self.request("GET", "/api/surge")
         self.assertEqual((status, view["access"], view["events"], view["cycle"]), (200, "public", [alert], 2))
         self.assertEqual((view["prescriptions"], view["busy"]), ([], ""))
+        self.assertEqual(view["detail"], {"gpt": chart})
+        self.surge.summary.return_value = {"status": "unavailable", "detail": "private integration error"}
+        self.assertNotIn("detail", self.request("GET", "/api/surge")[1])
         self.server.application.surge = None
         self.assertEqual(self.request("GET", "/api/surge")[1]["access"], "public")

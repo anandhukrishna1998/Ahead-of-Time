@@ -9,7 +9,7 @@ from contextlib import redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .data import DEFAULT_START, FAMILIES, HOUR, REPLAY_END, SERIES, SLICE, Stream, local_quantiles, next_alert
+from .data import DEFAULT_START, FAMILIES, FORECAST_H, HOUR, REPLAY_END, SERIES, SLICE, Stream, local_quantiles, next_alert
 
 
 class ReadOnlyStream(Stream):
@@ -175,7 +175,8 @@ class DashboardSurge:
             latest = stream.latest()
             result.update(stream.chart(forecast=latest), run_id=stream.run_id, outlook=stream.outlook(forecast=latest),
                           replayed=stream.replayed, inference_ms=stream.inference_ms, busy="", events=events,
-                          prescriptions=[])
+                          prescriptions=[],
+                          detail=stream.chart(hours_back=168, forecast=latest, horizon=FORECAST_H)["series"])
         return result
 
     def agent_map(self):

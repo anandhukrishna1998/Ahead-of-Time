@@ -381,7 +381,16 @@ class PublicHandler(Handler):
                   "cycle", "replayed", "outlook", "series", "inference_ms")
         view = {key: summary[key] for key in fields if key in summary}
         view.setdefault("status", "unavailable")
-        alerts = [e for e in summary.get("events", ()) if e.get("type") == "alert"
+        detail = summary.get("detail")
+        if view["status"] in ("ready", "finished") and isinstance(detail, dict):
+            view["detail"] = {
+                family: {key: chart[key] for key in ("threshold", "past", "forecast")}
+                for family in ("all", "claude-sonnet", "claude-opus", "gpt")
+                if isinstance(chart := detail.get(family), dict)
+                and all(key in chart for key in ("threshold", "past", "forecast"))
+            }
+        alerts = [{key: e[key] for key in ("ts", "type", "agent_id", "text") if key in e}
+                  for e in summary.get("events", ()) if e.get("type") == "alert"
                   and e.get("agent_id") == "stream_replayer"]
         view.update(access="public", capabilities={"chat": False, "decisions": False},
                     events=alerts, busy="", prescriptions=[])

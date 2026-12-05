@@ -136,14 +136,19 @@ while time.monotonic() < deadline:
                 and all(len(surge.get("series", {}).get(s, {}).get("forecast", [])) == 24
                         for s in ("all", "claude-sonnet", "claude-opus", "gpt"))
                 and any(e["type"] == "tool_call" for e in state["events"])):
-            with opener.open(f"http://{sys.argv[2]}:8766/api/state", timeout=3) as response:
-                if response.headers.get("X-Sentinel-View") == "public" and json.load(response)["access"] == "public":
+            with opener.open(f"http://{sys.argv[2]}:8766/api/surge", timeout=3) as response:
+                visitor = json.load(response)
+                detail = visitor.get("detail", {})
+                if (response.headers.get("X-Sentinel-View") == "public" and visitor["access"] == "public"
+                        and all(len(detail.get(s, {}).get("forecast", [])) == 48
+                                and len(detail.get(s, {}).get("past", [])) == 168
+                                for s in ("all", "claude-sonnet", "claude-opus", "gpt"))):
                     break
     except (OSError, ValueError, KeyError):
         pass
     time.sleep(2)
 else:
-    raise SystemExit("Live workers, storage, ten-minute agent risk or 24-hour Surge did not become ready")
+    raise SystemExit("Live workers, storage, ten-minute agent risk or expanded Surge forecasts did not become ready")
 PY
 }
 

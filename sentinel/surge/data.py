@@ -21,7 +21,8 @@ from ..timestral_contract import MODEL, QUANTILES
 SERIES = ["all", "claude-sonnet", "claude-opus", "gpt"]
 FAMILIES = SERIES[1:]
 CONTEXT_H = 24 * 21
-HORIZON_H = 24
+HORIZON_H = 24    # surge alerts, the outlook and prescriptions cover the next 24 hours
+FORECAST_H = 48   # Timestral forecasts 48 hours; hours 25-48 are shown on the chart only
 SLICE = timedelta(minutes=15)
 HOUR = timedelta(hours=1)
 DEFAULT_START = datetime(2026, 9, 2, 6, tzinfo=timezone.utc)   # ~20 h before the 3 Sept GPT surge
@@ -161,7 +162,7 @@ class Stream:
         if any(all(v is None for v in values) for values in context):
             raise ValueError("Missing session history for a surge series")
         q, ms = self.predictor(context)
-        if (len(q) != len(SERIES) or any(len(series) != HORIZON_H for series in q)
+        if (len(q) != len(SERIES) or any(len(series) != FORECAST_H for series in q)
                 or any(len(step) != 3 or not all(math.isfinite(x) for x in step)
                        or not step[0] <= step[1] <= step[2] for series in q for step in series)
                 or not math.isfinite(ms) or ms < 0):
@@ -173,7 +174,7 @@ class Stream:
 
     def _store_forecast(self, origin, q, ms):
         rows = [[self.run_id, origin, s, step + 1, origin + HOUR * step, *q[i][step], self.threshold[s], MODEL, ms]
-                for i, s in enumerate(SERIES) for step in range(HORIZON_H)]
+                for i, s in enumerate(SERIES) for step in range(FORECAST_H)]
         self.db.insert("agentlogs.live_forecasts", rows,
                        column_names=["run_id", "origin_ts", "series_id", "step", "target_ts", "q10", "q50", "q90",
                                      "threshold", "model_id", "inference_ms"])
@@ -201,7 +202,8 @@ class Stream:
                       "hours_above_threshold_at_q90": above_q90, "hours_above_threshold_at_q50": above_q50,
                       "surge_expected": bool(above_q50), "surge_possible": bool(above_q90)}
         return {"forecast_origin": origin.isoformat(), "forecast_id": f"{self.run_id}@{origin:%Y%m%dT%H}",
-                "horizon_hours": HORIZON_H, "model": "mistralai/Timestral-28M", "series": out}
+                "horizon_hours": HORIZON_H, "forecast_hours": FORECAST_H, "model": "mistralai/Timestral-28M",
+                "series": out}
 
     def revisions(self, series, target):
         """How the forecast for one target hour changed across origins."""
@@ -209,7 +211,7 @@ class Stream:
         with self.lock:
             for origin in sorted(self.forecasts):
                 step = int((target - origin) / HOUR)
-                if 0 <= step < HORIZON_H:
+                if 0 <= step < FORECAST_H:
                     q10, q50, q90 = self.forecasts[origin][series][step]
                     out.append({"made_at": origin.strftime("%a %d %H:00"), "hours_ahead": step,
                                 "q10": q10, "q50": q50, "q90": q90})
@@ -221,14 +223,14 @@ class Stream:
             return [{"hour": (last - HOUR * (hours - i)).strftime("%a %d %H:00"),
                      "sessions": self.actuals[series].get(last - HOUR * (hours - i))} for i in range(hours)]
 
-    def chart(self, hours_back=24, *, forecast=None):
+    def chart(self, hours_back=24, *, forecast=None, horizon=HORIZON_H):
         origin, fc = forecast or self.latest()
         with self.lock:
             series = {}
             for s in SERIES:
                 past = [[(origin - HOUR * (hours_back - i)).isoformat(),
                          self.actuals[s].get(origin - HOUR * (hours_back - i))] for i in range(hours_back)]
-                future = [[(origin + HOUR * i).isoformat(), *fc[s][i]] for i in range(HORIZON_H)]
+                future = [[(origin + HOUR * i).isoformat(), *fc[s][i]] for i in range(min(horizon, FORECAST_H))]
                 series[s] = {"threshold": self.threshold[s], "past": past, "forecast": future}
             return {"clock": self.clock.isoformat(), "paused": self.paused.is_set(), "series": series}
 
@@ -241,7 +243,7 @@ def local_quantiles(context, model_root=None):
     values = np.asarray(context, dtype=np.float32)
     began = time.perf_counter()
     with torch.inference_mode():
-        out = model(model_root).forecast(values, prediction_length=HORIZON_H)
+        out = model(model_root).forecast(values, prediction_length=FORECAST_H)
         q = torch.stack([out.quantile(x)[:, 0, :] for x in QUANTILES], -1).cpu().numpy()
     return q.tolist(), (time.perf_counter() - began) * 1000
 

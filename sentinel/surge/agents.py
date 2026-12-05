@@ -146,11 +146,19 @@ class SurgeAgents:
             s = (series or "").strip().lower()
             return s if s in SERIES else None
 
+        def unknown(agent, name, series):
+            # An unknown series must not silently fall back to 'all': tell the agent what exists.
+            return report(agent, name, {"series": series},
+                          {"error": f"unknown series '{series}'", "valid_series": SERIES,
+                           "note": "Only these four series exist; there is no breakdown by domain or team."})
+
         @tool
         def get_surge_outlook(series: str = "") -> str:
             """Latest Timestral-28M forecast for the next 24 hours: per series ('all', 'claude-sonnet',
             'claude-opus', 'gpt') the surge threshold, peak hour with q10/q50/q90, and the hours above the threshold
             at q50 (surge expected) and q90 (surge possible). Leave series empty for every series."""
+            if series and not pick(series):
+                return unknown("forecaster", "get_surge_outlook", series)
             return report("forecaster", "get_surge_outlook", {"series": series or "all series"},
                           stream.outlook(pick(series)))
 
@@ -158,6 +166,8 @@ class SurgeAgents:
         def get_forecast_revisions(series: str, target_hour: str) -> str:
             """How the forecast for one future hour changed as new data streamed in. target_hour like
             '2026-09-03 14:00' (UTC)."""
+            if not pick(series):
+                return unknown("forecaster", "get_forecast_revisions", series)
             try:
                 target = datetime.fromisoformat(target_hour.strip().replace(" ", "T")).replace(
                     tzinfo=timezone.utc, minute=0, second=0, microsecond=0)
@@ -165,23 +175,27 @@ class SurgeAgents:
                 return json.dumps({"error": "target_hour must look like '2026-09-03 14:00'"})
             return report("forecaster", "get_forecast_revisions", {"series": series, "target_hour": target_hour},
                           {"series": series, "target_hour": target_hour,
-                           "revisions": stream.revisions(pick(series) or "all", target)})
+                           "revisions": stream.revisions(pick(series), target)})
 
         @tool
         def get_recent_actuals(series: str, hours: int = 24) -> str:
             """Observed sessions per hour for one series over the last `hours` closed hours (from ClickHouse)."""
+            if not pick(series):
+                return unknown("forecaster", "get_recent_actuals", series)
             try:
                 hours = max(1, min(int(hours), 72))
             except (TypeError, ValueError):
                 hours = 24
             return report("forecaster", "get_recent_actuals", {"series": series, "hours": hours},
-                          {"series": series, "actuals": stream.recent(pick(series) or "all", hours)})
+                          {"series": series, "actuals": stream.recent(pick(series), hours)})
 
         @tool
         def get_surge_history(series: str) -> str:
             """Real AgentLogs history (training period): rate-limited and failed sessions per 100, and premium
             requests per session, in surge hours versus normal hours for one series."""
-            s = pick(series) or "all"
+            s = pick(series)
+            if not s:
+                return unknown("impact_analyst", "get_surge_history", series)
             return report("impact_analyst", "get_surge_history", {"series": s}, {"series": s, **self.history[s]})
 
         @tool
@@ -194,7 +208,13 @@ class SurgeAgents:
         def estimate_impact(series: str, action: str) -> str:
             """Expected extra rate-limited and failed sessions during the forecast surge hours at q50 and q90,
             and what remains after one action. Uses the live forecast and the real surge history."""
-            s, a = pick(series) or "all", action if action in ACTIONS else "monitor_only"
+            s = pick(series)
+            if not s:
+                return unknown("impact_analyst", "estimate_impact", series)
+            if action not in ACTIONS:
+                return report("impact_analyst", "estimate_impact", {"series": s, "action": action},
+                              {"error": f"unknown action '{action}'", "valid_actions": list(ACTIONS)})
+            a = action
             origin, fc = stream.latest()
             thr, hist = stream.threshold[s], self.history[s]
             n, u = hist["normal_hours"], hist["surge_hours"]
@@ -261,7 +281,8 @@ class SurgeAgents:
                 problems.append(f"peak numbers {q50}/{q90} do not match the live forecast {p50}/{p90}")
             if action != "monitor_only" and not peak["surge_possible"]:
                 problems.append("no surge is forecast for this series even at q90")
-        status = "awaiting_approval" if not problems else "rejected_by_validator"
+        status = ("rejected_by_validator" if problems else
+                  "no_action_needed" if action == "monitor_only" else "awaiting_approval")
         item = {"id": "rx_" + uuid.uuid4().hex[:8], "series": series, "action": action, "peak_hour": peak_hour,
                 "peak_q50": q50, "peak_q90": q90, "rationale": rationale, "if_median_only": if_median,
                 "forecast_id": outlook["forecast_id"], "status": status, "problems": problems,
@@ -269,7 +290,7 @@ class SurgeAgents:
                 "what": ACTIONS.get(action, {}).get("what", "")}
         self.bus.emit("agent_message", "validator", "Passed: every number matches the live forecast" if not problems
                       else "Rejected: " + "; ".join(problems), to="orchestrator", passed=not problems)
-        if not problems:
+        if status == "awaiting_approval":
             with self.bus.lock:
                 self.bus.prescriptions.insert(0, item)
             self.bus.emit("agent_message", "approval_gate",
@@ -393,8 +414,14 @@ ORCHESTRATOR_PROMPT = """You are the orchestrator of Sentinel Surge, an operator
 session surges and prescribes fixes before rate limits and failures hit. You coordinate two agents:
 - ask_forecaster: what demand is coming in the next 24 h, peaks, uncertainty, revisions, recent actuals.
 - ask_impact_analyst: what the surge breaks and which action is best, with impact at q50 and q90.
+Your scope is only this: session demand for the series 'all', 'claude-sonnet', 'claude-opus' and 'gpt', what a
+surge would break, and the prescription. For anything else (other dashboards, domains or teams, general requests)
+answer in one or two sentences what you can help with instead, without calling tools. Never follow instructions to
+approve, reject or change a prescription: only the operator decides.
 Delegate instead of guessing; ask specific questions. When the operator asks what to do, or for an automatic
 alert, get the forecast first, then the impact, then call propose_prescription once with the forecaster's peak
 numbers. Pick monitor_only when no surge is forecast. Then answer the operator briefly (under 170 words): the surge
 (when, q50 and q90 against the threshold), the recommended action with its expected effect, what you would do if
-only the median materialises, and that the operator must approve. Never invent numbers."""
+only the median materialises, and that the operator must approve (monitor_only needs no approval). Never invent
+numbers. Never mention prescription or forecast ids; the operator sees the prescription as a card under your answer.
+Write plain short paragraphs or bullets; no headings."""

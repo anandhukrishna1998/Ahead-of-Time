@@ -6,7 +6,7 @@ dashboard: the Surge Forecast page (summary) and the Agent Map (agents + events)
 import threading
 
 from .agents import Bus, SurgeAgents
-from .data import DEFAULT_START, REPLAY_END, Stream
+from .data import DEFAULT_START, FORECAST_H, REPLAY_END, Stream
 
 MAX_QUEUE = 3
 MAX_QUESTION = 1000
@@ -50,16 +50,19 @@ class SurgeService:
         latest = self.stream.latest()
         chart = self.stream.chart(hours_back=24, forecast=latest)
         events = [{"ts": e["ts"], "type": e["type"], "agent_id": e["agent_id"], "to": e["data"].get("to"),
-                   "final": bool(e["data"].get("final")),
+                   "final": bool(e["data"].get("final")), "prescription": e["data"].get("prescription"),
                    "text": e["text"][:2000 if e["data"].get("final") else 600]}
-                  for e in snap["events"] if e["type"] in ("user_message", "alert", "agent_message")][:30][::-1]
+                  for e in snap["events"]
+                  if e["type"] in ("user_message", "alert", "agent_message", "task_assigned")][:80][::-1]
         return {"run_id": snap["run_id"], "busy": snap["busy"], "clock": chart["clock"], "paused": chart["paused"],
                 "status": "finished" if self.stream.clock >= REPLAY_END else "ready",
                 "source": "AgentLogs historical session replay", "seconds_per_hour": self.stream.seconds_per_hour,
                 "capabilities": {"chat": True, "decisions": True},
                 "outlook": self.stream.outlook(forecast=latest), "series": chart["series"], "events": events,
+                # the expanded chart: the last 7 days observed and the full 48 h forecast
+                "detail": self.stream.chart(hours_back=168, forecast=latest, horizon=FORECAST_H)["series"],
                 "prescriptions": [{k: p[k] for k in ("id", "series", "action", "peak_hour", "peak_q50", "peak_q90",
-                                                     "status")} for p in snap["prescriptions"][:4]]}
+                                                     "status")} for p in snap["prescriptions"][:12]]}
 
     def agent_map(self):
         """The Agent Map: only the Surge agents and their hand-offs, in the dashboard's event shape."""
