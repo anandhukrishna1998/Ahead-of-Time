@@ -1,0 +1,212 @@
+"""Streaming layer: replay real AgentLogs sessions into ClickHouse and re-forecast every closed hour.
+
+    agentlogs.sessions (real, Sept 2026 holdout)
+      -> Replayer inserts 15-minute slices into agentlogs.live_sessions   (accelerated clock)
+      -> materialized view keeps agentlogs.live_hourly current            (per model family + 'all')
+      -> on every closed hour, Timestral-28M forecasts the next 24 h      (q10/q50/q90)
+      -> agentlogs.live_forecasts keeps every forecast, so revisions can be compared.
+
+Surge threshold per series = 95th percentile of hourly sessions on the training split (before Sept 2026),
+fixed before the replay starts.
+"""
+import threading
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import numpy as np
+import torch
+
+from ..local_timestral import model
+from ..orchestrator.config import clickhouse
+
+SERIES = ["all", "claude-sonnet", "claude-opus", "gpt"]
+FAMILIES = SERIES[1:]
+CONTEXT_H = 24 * 21
+HORIZON_H = 24
+SLICE = timedelta(minutes=15)
+HOUR = timedelta(hours=1)
+DEFAULT_START = datetime(2026, 9, 2, 6, tzinfo=timezone.utc)   # ~20 h before the 3 Sept GPT surge
+REPLAY_END = datetime(2026, 9, 29, 19, tzinfo=timezone.utc)
+
+SCHEMA = [
+    """CREATE TABLE IF NOT EXISTS agentlogs.live_sessions (
+        run_id LowCardinality(String), session_id String, created_at DateTime64(3, 'UTC'),
+        model_family LowCardinality(String), is_failed UInt8, is_timed_out UInt8,
+        error_category LowCardinality(String), premium_requests Float64,
+        replayed_at DateTime64(3, 'UTC') DEFAULT now64(3)
+    ) ENGINE = MergeTree ORDER BY (run_id, created_at) TTL toDateTime(replayed_at) + INTERVAL 7 DAY""",
+    """CREATE TABLE IF NOT EXISTS agentlogs.live_hourly (
+        run_id LowCardinality(String), series_id LowCardinality(String), ts DateTime('UTC'),
+        sessions UInt64, failed UInt64, timed_out UInt64, rate_limited UInt64, premium_requests Float64
+    ) ENGINE = SummingMergeTree ORDER BY (run_id, series_id, ts)""",
+    """CREATE MATERIALIZED VIEW IF NOT EXISTS agentlogs.live_hourly_mv TO agentlogs.live_hourly AS
+        SELECT run_id, series_id, toStartOfHour(created_at) AS ts, count() AS sessions,
+               sum(is_failed) AS failed, sum(is_timed_out) AS timed_out,
+               countIf(error_category = 'rate_limit') AS rate_limited, sum(premium_requests) AS premium_requests
+        FROM agentlogs.live_sessions
+        ARRAY JOIN [if(model_family IN ('claude-sonnet', 'claude-opus', 'gpt'), model_family, 'other'), 'all'] AS series_id
+        GROUP BY run_id, series_id, ts""",
+    """CREATE TABLE IF NOT EXISTS agentlogs.live_forecasts (
+        run_id LowCardinality(String), origin_ts DateTime('UTC'), series_id LowCardinality(String),
+        step UInt8, target_ts DateTime('UTC'), q10 Float32, q50 Float32, q90 Float32, threshold Float32,
+        model_id LowCardinality(String), inference_ms Float32, created_at DateTime64(3, 'UTC') DEFAULT now64(3)
+    ) ENGINE = MergeTree ORDER BY (run_id, series_id, origin_ts, step) TTL toDateTime(created_at) + INTERVAL 7 DAY""",
+]
+
+
+def ensure_schema(db):
+    for statement in SCHEMA:
+        db.command(statement)
+
+
+def thresholds(db):
+    rows = db.query("SELECT series_id, quantile(0.95)(sessions) FROM agentlogs.forecast_input "
+                    "WHERE split = 'train' GROUP BY series_id").result_rows
+    return {s: float(v) for s, v in rows if s in SERIES}
+
+
+class Stream:
+    """Accelerated replay + hourly forecasts. Thread-safe read access through snapshot()/latest()."""
+
+    def __init__(self, on_hour, start=DEFAULT_START, seconds_per_hour=10.0):
+        self.db = clickhouse()
+        ensure_schema(self.db)
+        self.run_id = "surge_" + uuid.uuid4().hex[:10]
+        self.start, self.clock = start, start
+        self.seconds_per_hour = seconds_per_hour
+        self.on_hour = on_hour
+        self.threshold = thresholds(self.db)
+        self.lock = threading.Lock()
+        self.paused = threading.Event()
+        self.stopped = threading.Event()
+        self.replayed = 0
+        self.forecasts = {}            # origin_ts -> {series: [[q10,q50,q90] x 24]}
+        self.actuals = {s: {} for s in SERIES}
+        self.inference_ms = 0.0
+        self._load_history()
+        self.sessions = self.db.query(
+            "SELECT session_id, created_at, model_family, is_failed, is_timed_out, error_category, premium_requests "
+            "FROM agentlogs.sessions WHERE created_at >= {a:DateTime64(3)} AND created_at < {b:DateTime64(3)} "
+            "ORDER BY created_at", parameters={"a": start, "b": REPLAY_END}).result_rows
+        # clickhouse-connect treats naive datetimes as local time on insert: make every timestamp UTC-aware.
+        self.sessions = [(r[0], r[1].replace(tzinfo=timezone.utc), *r[2:]) for r in self.sessions]
+        self.cursor = 0
+        self.forecast(self.clock)          # first forecast before anyone reads the state
+
+    def _load_history(self):
+        rows = self.db.query(
+            "SELECT series_id, ts, sessions FROM agentlogs.forecast_input WHERE ts >= {a:DateTime} AND ts < {b:DateTime}",
+            parameters={"a": self.start - timedelta(hours=CONTEXT_H), "b": self.start}).result_rows
+        for s, ts, v in rows:
+            if s in self.actuals:
+                self.actuals[s][ts.replace(tzinfo=timezone.utc)] = float(v)
+
+    # ------------------------------------------------------------------ replay loop
+    def run(self):
+        while not self.stopped.is_set() and self.clock < REPLAY_END:
+            if self.paused.is_set():
+                time.sleep(0.2)
+                continue
+            time.sleep(self.seconds_per_hour * SLICE / HOUR)
+            end = self.clock + SLICE
+            batch = []
+            while self.cursor < len(self.sessions) and self.sessions[self.cursor][1] < end:
+                batch.append([self.run_id, *self.sessions[self.cursor]])
+                self.cursor += 1
+            if batch:
+                self.db.insert("agentlogs.live_sessions", batch,
+                               column_names=["run_id", "session_id", "created_at", "model_family", "is_failed",
+                                             "is_timed_out", "error_category", "premium_requests"])
+            with self.lock:
+                self.replayed += len(batch)
+                self.clock = end
+            if end.minute == 0:
+                self._read_closed_hour(end - HOUR)
+                self.forecast(end)
+                self.on_hour(end)
+
+    def _read_closed_hour(self, hour):
+        rows = self.db.query("SELECT series_id, sum(sessions) FROM agentlogs.live_hourly WHERE run_id = {r:String} "
+                             "AND ts = {h:DateTime} GROUP BY series_id",
+                             parameters={"r": self.run_id, "h": hour}).result_rows
+        got = dict(rows)
+        with self.lock:
+            for s in SERIES:
+                self.actuals[s][hour] = float(got.get(s, 0))
+
+    # ------------------------------------------------------------------ forecasting
+    def forecast(self, origin):
+        hours = [origin - HOUR * (CONTEXT_H - i) for i in range(CONTEXT_H)]
+        with self.lock:
+            context = np.array([[self.actuals[s].get(h, np.nan) for h in hours] for s in SERIES], np.float32)
+        began = time.perf_counter()
+        with torch.inference_mode():
+            out = model().forecast(context, prediction_length=HORIZON_H)
+            q = torch.stack([out.quantile(x)[:, 0, :] for x in (0.1, 0.5, 0.9)], -1).cpu().numpy()
+        ms = (time.perf_counter() - began) * 1000
+        rows = [[self.run_id, origin, s, step + 1, origin + HOUR * step, *map(float, q[i, step]),
+                 self.threshold[s], "mistralai/Timestral-28M", ms]
+                for i, s in enumerate(SERIES) for step in range(HORIZON_H)]
+        self.db.insert("agentlogs.live_forecasts", rows,
+                       column_names=["run_id", "origin_ts", "series_id", "step", "target_ts", "q10", "q50", "q90",
+                                     "threshold", "model_id", "inference_ms"])
+        with self.lock:
+            self.forecasts[origin] = {s: q[i].round(2).tolist() for i, s in enumerate(SERIES)}
+            self.inference_ms = round(ms, 1)
+
+    # ------------------------------------------------------------------ read API (used by tools and UI)
+    def latest(self):
+        with self.lock:
+            origin = max(self.forecasts)
+            return origin, self.forecasts[origin]
+
+    def outlook(self, series=None):
+        origin, fc = self.latest()
+        out = {}
+        for s in ([series] if series else SERIES):
+            q = np.array(fc[s])
+            thr = self.threshold[s]
+            peak = int(q[:, 2].argmax())
+            above_q90 = [(origin + HOUR * i).strftime("%a %d %H:00") for i in range(HORIZON_H) if q[i, 2] > thr]
+            above_q50 = [(origin + HOUR * i).strftime("%a %d %H:00") for i in range(HORIZON_H) if q[i, 1] > thr]
+            with self.lock:
+                last = self.actuals[s].get(origin - HOUR)
+            out[s] = {"surge_threshold": round(thr, 1), "last_hour_actual": last,
+                      "peak_hour": (origin + HOUR * peak).strftime("%a %d %H:00"),
+                      "peak_q10_q50_q90": [round(float(x), 1) for x in q[peak]],
+                      "hours_above_threshold_at_q90": above_q90, "hours_above_threshold_at_q50": above_q50,
+                      "surge_expected": bool(above_q50), "surge_possible": bool(above_q90)}
+        return {"forecast_origin": origin.isoformat(), "forecast_id": f"{self.run_id}@{origin:%Y%m%dT%H}",
+                "horizon_hours": HORIZON_H, "model": "mistralai/Timestral-28M", "series": out}
+
+    def revisions(self, series, target):
+        """How the forecast for one target hour changed across origins."""
+        out = []
+        with self.lock:
+            for origin in sorted(self.forecasts):
+                step = int((target - origin) / HOUR)
+                if 0 <= step < HORIZON_H:
+                    q10, q50, q90 = self.forecasts[origin][series][step]
+                    out.append({"made_at": origin.strftime("%a %d %H:00"), "hours_ahead": step,
+                                "q10": q10, "q50": q50, "q90": q90})
+        return out
+
+    def recent(self, series, hours=24):
+        with self.lock:
+            last = self.clock.replace(minute=0)
+            return [{"hour": (last - HOUR * (hours - i)).strftime("%a %d %H:00"),
+                     "sessions": self.actuals[series].get(last - HOUR * (hours - i))} for i in range(hours)]
+
+    def chart(self, hours_back=48):
+        origin, fc = self.latest()
+        with self.lock:
+            series = {}
+            for s in SERIES:
+                past = [[(origin - HOUR * (hours_back - i)).isoformat(),
+                         self.actuals[s].get(origin - HOUR * (hours_back - i))] for i in range(hours_back)]
+                future = [[(origin + HOUR * i).isoformat(), *fc[s][i]] for i in range(HORIZON_H)]
+                series[s] = {"threshold": self.threshold[s], "past": past, "forecast": future}
+            return {"origin": origin.isoformat(), "clock": self.clock.isoformat(), "replayed": self.replayed,
+                    "inference_ms": self.inference_ms, "paused": self.paused.is_set(), "series": series,
+                    "forecasts_made": len(self.forecasts)}

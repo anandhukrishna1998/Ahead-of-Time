@@ -33,6 +33,30 @@ python -m infra.configure_live --profile PROFILE --region eu-west-3
 python -m infra.deploy_live --profile PROFILE --region eu-west-3
 ```
 
+## Sentinel Surge: forecast agent-demand surges and ask the agents
+
+A second console streams the **real** AgentLogs sessions (September 2026 holdout) into ClickHouse and forecasts session
+demand for the next 24 hours, per model family. On real data Timestral catches 95% of surge hours 1–6 h ahead with
+about 30% typical error, against 34% for the best naive rule (`python -m sentinel.experiments.covariate_backtest targets`).
+
+```sh
+python -m sentinel.surge            # http://127.0.0.1:8765
+```
+
+- **Stream:** `agentlogs.live_sessions` ← accelerated replay (1 simulated hour every 10 s); the materialized view
+  `agentlogs.live_hourly_mv` keeps hourly counts; every closed hour Timestral-28M writes a new 24 h forecast
+  (q10/q50/q90) to `agentlogs.live_forecasts`. Surge = above the 95th percentile of the training history.
+- **Agents (LangChain/LangGraph, Mistral Large 4):** an orchestrator that talks to you, a forecaster (live forecast,
+  revisions, actuals) and an impact analyst (real surge history, action playbook, impact at q50/q90). A deterministic
+  validator checks every prescribed number; nothing applies until a human approves.
+- **Chat:** ask anything, or address `@forecaster` / `@analyst` directly. Agent hand-offs and tool calls appear inline
+  and animate in the 3D graph. A q90 crossing starts an investigation automatically. The replay pauses while the
+  agents deliberate.
+- **Observability:** one Langfuse trace per conversation with every Mistral call (tokens, cost, latency) and every
+  tool call; approvals are recorded in `sentinel.agent_outputs` and as a `human_approval` score.
+
+The batch three-agent run over the digital twin is `python -m sentinel.orchestrator run --cutoff ...`.
+
 ## Run the importer
 
 Use Python 3.12 or 3.13 from the repository root.
@@ -162,7 +186,7 @@ ORDER BY series_id, target, horizon_step;
 
 `sentinel/history/` loads the full AgentLogs `agent_sessions` table (635,886 real Copilot coding-agent sessions,
 May 2025 to September 2026) and 2 of the 505 `agent_session_logs` shards, then builds zero-filled hourly series
-for Timestral. It shares `clickhouse.local.json` with the importer above and writes only its own tables.
+for Timestral. It shares `clickhouse.local.json` with the importer above and writes to its own **`agentlogs`** database, separate from `sentinel`.
 
 ```sh
 sentinel/history/download.sh                 # ~470 MB into data/raw/ (git-ignored)
@@ -173,13 +197,22 @@ python -m sentinel.history.load              # load into ClickHouse Cloud
 
 | Table | Rows | Grain | Timestamp | Targets |
 | --- | --- | --- | --- | --- |
-| `sentinel.agentlogs_sessions` | 635,886 | one session | `created_at` | `is_failed`, `is_timed_out`, `error_category` |
-| `sentinel.agentlogs_tool_calls` | 158,544 | one tool call | `event_ts` | `flag_network`, `flag_credential_path`, `flag_privilege`, `flag_force_push`, `flag_destructive` |
-| `sentinel.sessions_hourly` | 97,184 | series × hour | `bucket` | **`incidents`** (failed + timed out), `failure_rate`, `rate_limited`, `sessions`, `premium_requests` |
-| `sentinel.tool_calls_daily` | 4,950 | tool category × day | `bucket` | `risky_calls`, `tool_calls` |
-| `sentinel.sessions_hourly_split` | view | | | `split`: `train` until 2026-08-31, `holdout` for September 2026 |
-| `sentinel.forecasts`, `sentinel.agent_outputs` | empty | | | written by the forecasting and agent services |
+| `agentlogs.sessions` | 635,886 | one session | `created_at` | `is_failed`, `is_timed_out`, `error_category` |
+| `agentlogs.tool_calls` | 158,544 | one tool call | `event_ts` | `flag_network`, `flag_credential_path`, `flag_privilege`, `flag_force_push`, `flag_destructive` |
+| `agentlogs.forecast_input` | 48,592 | series × hour, zero-filled | `ts` | **`incidents`** (failed + timed out), plus `split` and 17 covariate columns |
 
-`series_id` is a model family (`claude-sonnet`, `claude-opus`, `gpt`, `unknown`, …) or `all`. Prompts, user, repository
+Three views in `sentinel` (`sessions_hourly`, `sessions_hourly_split`, `agentlogs_tool_calls`) hold no data and point at
+`agentlogs` for code that still uses the old names. Forecasts and agent outputs stay in `sentinel`.
+
+`series_id` is `all`, `claude-sonnet`, `claude-opus` or `gpt`. `split` is `train` until 2026-08-31 and `holdout` for September 2026. Prompts, user, repository
 and command text are dropped; tool-call arguments are only used to compute the boolean `flag_*` columns.
 The source's content-filter and model-latency fields are empty in this release, so they are not used.
+
+### Calibrating the replay from real history
+
+By default the digital twin takes its tool mix and call rate from 3 development sessions in the public sample.
+`python -m sentinel.history.calibrate` recomputes the same profile from 2,524 completed AgentLogs sessions
+(151,928 tool calls) into `sentinel/history/calibration.json`. Build a twin with it using
+`python -m sentinel prepare --calibration sentinel/history/calibration.json`. Without the flag the bundle and its
+dataset ID are unchanged. The real profile has 6.03 tool calls per session-minute (sample: 3.65) and adds `read`
+(22%) and `edit` (9%) calls, which the sample lacks.

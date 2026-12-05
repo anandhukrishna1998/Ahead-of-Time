@@ -21,7 +21,7 @@ let posting = false, online = false, paintedChart = null;
 let agentGraph = null;
 let chartExplorer = null;
 let currentView = "";
-const viewNames = {explorer:"Chart Explorer", agents:"Agent Map", activity:"Event Search", forecast:"Forecasts", review:"Review Queue", overview:"Overview"};
+const viewNames = {explorer:"Chart Explorer", agents:"Agent Map", activity:"Event Search", forecast:"Forecasts", review:"Review Queue", overview:"Overview", surge:"Surge Forecast"};
 const narrowScreen = window.matchMedia("(max-width: 760px)");
 const readLocal = (key, fallback) => {
   try { return JSON.parse(localStorage.getItem("sentinel." + key)) ?? fallback; }

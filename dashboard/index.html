@@ -5,10 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>Chart Explorer · Sentinel</title>
+  <meta name="sentinel-surge-url" content="http://127.0.0.1:8765">
   <link rel="stylesheet" href="/live.css">
+  <link rel="stylesheet" href="/surge-widget.css">
   <script defer src="/agent-graph.js"></script>
   <script defer src="/explorer.js"></script>
   <script defer src="/live.js"></script>
+  <script defer src="/surge-widget.js"></script>
 </head>
 <body>
   <svg class="icon-sprite" width="0" height="0" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -20,6 +23,7 @@
     <symbol id="i-map" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/><path d="M12 7.5v4M5 16v-4h14v4"/></symbol>
     <symbol id="i-dashboard" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
     <symbol id="i-forecast" viewBox="0 0 24 24"><path d="M3 18h18M3 15l5-7 4 4m1-1 2-2m2-2 3-3"/></symbol>
+    <symbol id="i-surge" viewBox="0 0 24 24"><path d="M3 20h18M4 16l4-4 3 3 6-8 3 3"/><path d="M17 4h3v3"/></symbol>
     <symbol id="i-review" viewBox="0 0 24 24"><path d="M6 3h12v18H5V3Zm3 9 2 2 4-5M9 17h6"/></symbol>
   </defs></svg>
   <div id="app-shell" data-collapsed="false">
@@ -34,6 +38,7 @@
       <a class="nav-link" href="#explorer" title="Chart Explorer" aria-current="page"><svg class="nav-icon" aria-hidden="true"><use href="#i-chart"/></svg><span class="nav-label">Chart Explorer</span></a>
       <a class="nav-link" href="#agents" title="Agent Map"><svg class="nav-icon" aria-hidden="true"><use href="#i-map"/></svg><span class="nav-label">Agent Map</span></a>
       <a class="nav-link" href="#forecast" title="Forecasts"><svg class="nav-icon" aria-hidden="true"><use href="#i-forecast"/></svg><span class="nav-label">Forecasts</span></a>
+      <a class="nav-link" href="#surge" title="Surge Forecast"><svg class="nav-icon" aria-hidden="true"><use href="#i-surge"/></svg><span class="nav-label">Surge Forecast</span></a>
       <a class="nav-link" href="#review" title="Review Queue"><svg class="nav-icon" aria-hidden="true"><use href="#i-review"/></svg><span class="nav-label">Review Queue</span></a>
       <a class="nav-link" href="#overview" title="Overview"><svg class="nav-icon" aria-hidden="true"><use href="#i-dashboard"/></svg><span class="nav-label">Overview</span></a>
     </nav>
@@ -125,6 +130,7 @@
       <details class="measurements"><summary>Observed minute summaries</summary><div class="table-wrap"><table><thead><tr><th>Minute start · UTC</th><th>Source review items</th><th>Live tool calls</th><th>Workers blocked</th><th>Denied per 100 live calls</th><th>Live audit coverage</th></tr></thead><tbody id="minute-rows"></tbody></table></div></details>
     </section>
 
+    <section id="surge" class="view" aria-labelledby="surge-title" hidden><div id="surge-view"></div></section>
     <section class="view panel review" id="review" aria-labelledby="review-title" hidden>
       <div class="panel-head"><div><h2 id="review-title">Prescription &amp; review</h2><p id="prescription-meta">Waiting for a recommendation.</p></div><span id="decision-state" class="count" hidden></span></div>
       <div class="review-content"><div><h3 id="proposal-title">Waiting for evidence</h3><p id="proposal-reason">Recommendations will appear here as the runtime gathers evidence.</p><ul id="evidence"></ul></div>
