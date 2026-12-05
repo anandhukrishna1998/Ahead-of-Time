@@ -12,7 +12,7 @@ install -d "$base" "$base/tls" "$base/models"
 python3.11 -m venv "$base/venv"
 py="$base/venv/bin/python"
 export PIP_DISABLE_PIP_VERSION_CHECK=1
-"$py" -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu 'torch==2.14.1+cpu'
+"$py" -m pip install --no-cache-dir 'https://download-r2.pytorch.org/whl/cpu/torch-2.14.1%2Bcpu-cp311-cp311-manylinux_2_28_x86_64.whl#sha256=5e38154c8896d426a5df58bf2276b603e82184dfae4f54d77dbb212f36e34f37'
 readarray -t pins < <("$py" -c 'from sentinel.timestral_contract import *; print(RUNTIME, CHECKPOINT, WEIGHTS_SHA256, sep="\n")')
 runtime=${pins[0]}
 revision=${pins[1]}
