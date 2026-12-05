@@ -8,8 +8,12 @@ Parameters:
   IntegrationSecretArn:
     Type: String
     Default: ''
+  ForecastSecretArn:
+    Type: String
+    Default: ''
 Conditions:
   ServicesEnabled: !Not [!Equals [!Ref IntegrationSecretArn, '']]
+  ForecastEnabled: !Not [!Equals [!Ref ForecastSecretArn, '']]
 Mappings:
   Runtime:
     Source:
@@ -203,6 +207,60 @@ Resources:
               awslogs-group: !Ref TaskLog
               awslogs-region: !Ref AWS::Region
               awslogs-stream-prefix: task
+  ForecastRole:
+    Type: AWS::IAM::Role
+    Condition: ForecastEnabled
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ecs-tasks.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {aws:SourceAccount: !Ref AWS::AccountId}
+      Policies:
+        - PolicyName: PrivateInference
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource:
+                  - !Sub '${Datasets.Arn}/source/*'
+                  - !Sub '${Datasets.Arn}/timestral/endpoint.json'
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref ForecastSecretArn
+  ForecastTask:
+    Type: AWS::ECS::TaskDefinition
+    Condition: ForecastEnabled
+    Properties:
+      Family: !Sub '${AWS::StackName}-forecast'
+      RequiresCompatibilities: [FARGATE]
+      Cpu: '512'
+      Memory: '1024'
+      NetworkMode: awsvpc
+      TaskRoleArn: !GetAtt ForecastRole.Arn
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      ContainerDefinitions:
+        - Name: forecast
+          Image: public.ecr.aws/docker/library/python:3.12-slim
+          Essential: true
+          WorkingDirectory: /tmp
+          Environment:
+            - {Name: DATA_BUCKET, Value: !Ref Datasets}
+            - {Name: FORECAST_SECRET_ARN, Value: !Ref ForecastSecretArn}
+            - {Name: PIP_DISABLE_PIP_VERSION_CHECK, Value: '1'}
+            - {Name: SENTINEL_JOB, Value: forecast}
+          EntryPoint: [timeout, 15m, /bin/sh, -ec]
+          Command: [!FindInMap [Runtime, Source, Bootstrap]]
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref TaskLog
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: task
 Outputs:
   DatasetBucket: {Value: !Ref Datasets}
   TaskCluster: {Value: !Ref Cluster}
@@ -212,3 +270,6 @@ Outputs:
   ServicesTaskDefinition:
     Condition: ServicesEnabled
     Value: !Ref ServicesTask
+  ForecastTaskDefinition:
+    Condition: ForecastEnabled
+    Value: !Ref ForecastTask

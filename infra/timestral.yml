@@ -13,6 +13,16 @@ Parameters:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
     Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
 Resources:
+  ForecastDatabase:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub '${AWS::StackName}/database'
+      Description: Scoped ClickHouse connection for writing Sentinel forecasts
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: password
+        PasswordLength: 40
+        ExcludePunctuation: true
   ModelNetwork:
     Type: AWS::EC2::SecurityGroup
     Properties:
@@ -83,5 +93,6 @@ Resources:
         - {Key: Name, Value: sentinel-timestral}
         - {Key: Project, Value: Sentinel}
 Outputs:
+  DatabaseSecretArn: {Value: !Ref ForecastDatabase}
   InstanceId: {Value: !Ref ModelHost}
   PrivateIp: {Value: !GetAtt ModelHost.PrivateIp}

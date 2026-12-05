@@ -15,6 +15,9 @@ if __name__ == "__main__":
     if job == "services":
         python("-m", "pip", "install", "--no-cache-dir", "-r", "requirements.txt", "-r", "requirements-services.txt")
         python("-m", "sentinel.integrations")
+    elif job == "forecast":
+        python("-m", "pip", "install", "--no-cache-dir", "-r", "requirements.txt")
+        python("-m", "sentinel.forecast")
     elif job == "dataset":
         python("-m", "pip", "install", "--no-cache-dir", "-r", "requirements.txt", "chdb==4.5.1")
         python("-m", "unittest", "tests.test_data")

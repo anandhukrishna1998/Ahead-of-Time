@@ -96,3 +96,33 @@ Pass the secret ARN printed by setup to the stack and launch the worker.
 aws cloudformation deploy --stack-name sentinel-ingestion --template-file infra/ingestion.yml --capabilities CAPABILITY_IAM --parameter-overrides VpcId=YOUR_VPC PublicSubnet=YOUR_PUBLIC_SUBNET IntegrationSecretArn=YOUR_SECRET_ARN --region eu-west-3 --profile YOUR_PROFILE
 python infra/run_dataset.py --job services --region eu-west-3 --profile YOUR_PROFILE
 ```
+
+## Timestral forecasts on EC2
+
+The private HTTPS service runs Mistral's Timestral-28M on a dedicated two-vCPU EC2 instance. It loads a checksum-verified local checkpoint at startup. The security group admits TLS from the Sentinel task security group. The Fargate forecast task retrieves the endpoint and its CA from the private dataset bucket. It sends numeric histories and receives q10, q50 and q90. The model runs on the instance CPU. [Official model](https://huggingface.co/mistralai/Timestral-28M/tree/49b26409ac87b5935539a5d8ffe7f397b720db47) · [Inference implementation](https://github.com/mistralai/timestral/tree/a534bdbd244d64f3d9d743f46c7bf6fc330ed4ff)
+
+Use the VPC, subnet, security group and bucket of the existing ingestion stack. Install the service and configure its caller from the repository root.
+
+```sh
+aws cloudformation deploy --stack-name sentinel-timestral --template-file infra/timestral.yml --capabilities CAPABILITY_IAM --parameter-overrides VpcId=YOUR_VPC SubnetId=YOUR_PUBLIC_SUBNET ClientSecurityGroup=YOUR_TASK_SG ArtifactBucket=YOUR_DATASET_BUCKET --region eu-west-3 --profile YOUR_PROFILE
+python -m infra.deploy_timestral --region eu-west-3 --profile YOUR_PROFILE
+python -m infra.configure_forecast_db --region eu-west-3 --profile YOUR_PROFILE
+aws cloudformation deploy --stack-name sentinel-ingestion --template-file infra/ingestion.yml --capabilities CAPABILITY_IAM --parameter-overrides ForecastSecretArn=YOUR_FORECAST_SECRET_ARN --region eu-west-3 --profile YOUR_PROFILE
+```
+
+The database setup command prints the forecast secret ARN. The forecast task uses its own SQL login to read telemetry and write predictions. The EC2 model service uses the checkpoint on disk and starts automatically on boot. Re-running the model installer updates the service from the current commit and refreshes the private endpoint descriptor.
+
+```sh
+python infra/run_dataset.py --job forecast --dataset DATASET_ID --scenario SCENARIO_ID --cutoff 2026-10-13T11:15:00+00:00 --lookback 120 --region eu-west-3 --profile YOUR_PROFILE
+```
+
+Each active workload gets a 30-minute forecast for flagged sessions and 15-minute forecasts for policy-alert rate and audit coverage. Context covers 60–180 completed minutes. A missing measurement remains missing, and a target with entirely unknown history is omitted. Each timestamp labels the **end** of the predicted minute. With an 11:15 UTC origin, step 1 covers 11:15–11:16 UTC. Audit coverage is a fraction, and alert rate is per 100 observed calls.
+
+The task returns a forecast ID after verifying the stored rows. Repeat requests for the same published data, origin, model and feature settings reuse the result. `sentinel.timestral_runs` records the checkpoint, input scope, observation counts and inference latency. The existing `sentinel.forecasts` schema stores the native model quantiles.
+
+```sql
+SELECT series_id, target, target_ts, q10, q50, q90
+FROM sentinel.forecasts
+WHERE forecast_id = 'YOUR_FORECAST_ID'
+ORDER BY series_id, target, horizon_step;
+```
