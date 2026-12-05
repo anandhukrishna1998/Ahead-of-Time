@@ -6,7 +6,7 @@ dashboard: the Surge Forecast page (summary) and the Agent Map (agents + events)
 import threading
 
 from .agents import Bus, SurgeAgents
-from .data import DEFAULT_START, FORECAST_H, REPLAY_END, Stream
+from .data import DEFAULT_START, FORECAST_H, REPLAY_END, Stream, surge_validation
 
 MAX_QUEUE = 3
 MAX_QUESTION = 1000
@@ -65,7 +65,8 @@ class SurgeService:
                 # the expanded chart: the last 7 days observed and the full 48 h forecast
                 "detail": self.stream.chart(hours_back=168, forecast=latest, horizon=FORECAST_H)["series"],
                 "prescriptions": [{k: p[k] for k in ("id", "series", "action", "peak_hour", "peak_q50", "peak_q90",
-                                                     "status")} for p in snap["prescriptions"][:12]]}
+                                                     "status")} for p in snap["prescriptions"][:12]],
+                "validation": surge_validation()}
 
     def agent_map(self):
         """The Agent Map: only the Surge agents and their hand-offs, in the dashboard's event shape."""

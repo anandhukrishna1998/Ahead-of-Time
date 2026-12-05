@@ -25,6 +25,7 @@ SOURCE_FILES = (
     "sentinel/surge/__init__.py", "sentinel/surge/dashboard.py", "sentinel/surge/data.py",
     "dashboard/index.html", "dashboard/live.js", "dashboard/live.css", "dashboard/agent-graph.js", "dashboard/explorer.js",
     "dashboard/risk.js", "dashboard/surge-widget.js", "dashboard/surge-widget.css",
+    "data/experiments/covariates_series.json", "data/experiments/covariates_series48.json",
     "infra/install_live.sh",
 )
 

@@ -68,10 +68,10 @@
 .risk-status.elevated { background: #3d3420; color: var(--amber); border-color: #675229; }
 #ranking-empty, .risk-method { padding: 11px 16px; }
 .risk-method { border-top: 1px solid var(--edge); }
-#risk-method dl { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 11px 22px; margin: 12px 0 4px; }
-#risk-method dd { margin: 2px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+#risk-method dl, #demand-method dl, #sw-val-method dl { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 11px 22px; margin: 12px 0 4px; }
+#risk-method dd, #demand-method dd, #sw-val-method dd { margin: 2px 0 0; font-size: 13px; overflow-wrap: anywhere; }
 @media(max-width: 1000px) { .prediction-grid { grid-template-columns: minmax(0,1fr); } }
-@media(max-width: 560px) { .prediction-card { padding: 14px; } #risk-method dl { grid-template-columns: minmax(0,1fr); } }
+@media(max-width: 560px) { .prediction-card { padding: 14px; } #risk-method dl, #demand-method dl, #sw-val-method dl { grid-template-columns: minmax(0,1fr); } }
 * { box-sizing: border-box; }
 html, body { min-height: 100%; }
 body { margin: 0; background: var(--canvas); color: var(--ink); }

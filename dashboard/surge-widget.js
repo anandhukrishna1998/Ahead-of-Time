@@ -13,7 +13,7 @@
   const hhmm = iso => new Date(iso).toISOString().slice(11, 16);
   const when = iso => new Date(iso).toLocaleDateString("en-GB", {weekday: "short", day: "2-digit", timeZone: "UTC"}) + " " + hhmm(iso);
   let timer = 0, lastRun = "", polling = false, latest = null, chatAvailable = false, canDecide = false;
-  let visitor = false;
+  let visitor = false, valHorizon = "h24";
 
   root.innerHTML = `
     <div class="view-heading"><h1 id="surge-title">Surge Forecast</h1><p id="sw-status">Next 24 hours of agent sessions, forecast by Timestral.</p></div>
@@ -24,6 +24,16 @@
         <div class="panel-head"><div><h2 id="sw-rx-title">Prescriptions</h2><p id="sw-prescription-mode">Agent proposals require operator approval.</p></div>
           <button type="button" class="quiet" id="sw-rx-chat" data-open-chat>Ask the agents</button></div>
         <ul id="sw-rx" class="sw-rx"><li class="dark-empty">None yet.</li></ul>
+      </section>
+      <section id="sw-validation" class="panel sw-validation-panel" aria-labelledby="sw-val-title" hidden>
+        <div class="panel-head"><div><h2 id="sw-val-title">Backtest validation</h2><p id="sw-val-sub">Held-out Sept 2026 performance vs. naive baselines</p></div>
+          <div class="sw-seg" role="group" aria-label="Backtest horizon">
+            <button type="button" data-val-h="h24" aria-pressed="true">24 h</button>
+            <button type="button" data-val-h="h48" aria-pressed="false">48 h</button>
+          </div>
+        </div>
+        <details class="risk-method" open><summary>Data, method and validation</summary><div id="sw-val-method"><p>Waiting for backtest metrics.</p></div></details>
+        <div id="sw-val-table" class="table-wrap sw-val-table"></div>
       </section>
     </div>`;
 
@@ -140,12 +150,75 @@
     const pass = d.cycle ? ` · pass ${d.cycle}` : "";
     $("demand-clock").textContent = `AgentLogs replay${pass} · forecast issued ${origin} UTC${replayState}`;
   }
-  family.addEventListener("change", () => { if (latest) renderDemand(latest); });
+  family.addEventListener("change", () => { if (latest) { renderDemand(latest); renderValidation(latest); } });
+
+  function pct(value) { return typeof value === "number" && Number.isFinite(value) ? (value * 100).toFixed(1) + "%" : "—"; }
+  function renderValidation(d) {
+    const v = d.validation;
+    if (!v || !v.horizons) {
+      $("sw-validation").hidden = true;
+      $("demand-method").innerHTML = "<p>Backtest validation metrics are unavailable.</p>";
+      return;
+    }
+    const h24 = v.horizons.h24;
+    const h48 = v.horizons.h48;
+    const selectedId = family.value || "all";
+    const s24 = h24?.series?.find(r => r.series === selectedId);
+    const s48 = h48?.series?.find(r => r.series === selectedId);
+    const spikeNote = row => !row ? "—" : row.spike_hours > 0
+      ? `${row.spike_hours} holdout surge hours · q90 catches ${pct(row["q90_1-6h_recall"])} (1–6 h) / ${pct(row["q90_7-24h_recall"])} (7–24 h) at ${pct(row["q90_1-6h_precision"])} precision`
+      : "0 holdout hours above training p95 threshold";
+    $("demand-method").innerHTML = `<dl>
+      <div><dt>Source</dt><dd>${esc(v.source)}</dd></div>
+      <div><dt>Estimator</dt><dd>${esc(v.model)} · ${esc(v.method)}</dd></div>
+      <div><dt>Model limits</dt><dd>${esc(v.limitation)}</dd></div>
+      <div><dt>${esc(LABEL[selectedId] || selectedId)} · 24 h holdout</dt><dd>${s24 ? `WQL ${esc(s24.timestral_wql)} vs ${esc(s24.baseline_wql)} (${esc(s24.best_baseline.replaceAll("_", " "))}, +${pct(s24.skill_vs_baseline)} skill) · 80% coverage ${pct(s24.coverage_80)} · ${esc(spikeNote(s24))}` : "—"}</dd></div>
+      ${s48 ? `<div><dt>${esc(LABEL[selectedId] || selectedId)} · 48 h holdout</dt><dd>WQL ${esc(s48.timestral_wql)} vs ${esc(s48.baseline_wql)} (+${pct(s48.skill_vs_baseline)} skill) · 80% coverage ${pct(s48.coverage_80)}${s48.spike_hours > 0 ? ` · q90 25–48 h recall ${pct(s48["q90_25-48h_recall"])}` : ""}</dd></div>` : ""}
+    </dl>`;
+
+    const active = v.horizons[valHorizon] || h24 || h48;
+    if (!active) { $("sw-validation").hidden = true; return; }
+    $("sw-validation").hidden = false;
+    $("sw-validation").querySelectorAll("[data-val-h]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.valH === valHorizon)));
+    const meta = active.meta || {};
+    $("sw-val-sub").textContent = `${meta.horizon_h || 24} h horizon · ${meta.origins || 0} rolling origins every ${meta.stride_h || 6} h · ${meta.context_h || 504} h context`;
+    $("sw-val-method").innerHTML = `<dl>
+      <div><dt>Source</dt><dd>${esc(v.source)}</dd></div>
+      <div><dt>Model</dt><dd>${esc(v.model)} (${esc(String(v.checkpoint || "").slice(0, 10))})</dd></div>
+      <div><dt>Method</dt><dd>${esc(v.method)}</dd></div>
+      <div><dt>Model limits</dt><dd>${esc(v.limitation)}</dd></div>
+    </dl>`;
+    const show48 = valHorizon === "h48";
+    $("sw-val-table").innerHTML = `<table><thead><tr>
+      <th scope="col">Series</th><th scope="col">Threshold (p95)</th><th scope="col">Holdout surges</th>
+      <th scope="col">Timestral WQL</th><th scope="col">Best baseline</th><th scope="col">Skill</th>
+      <th scope="col">80% coverage</th><th scope="col">q90 1–6 h recall / prec</th><th scope="col">q90 7–24 h recall / prec</th>
+      ${show48 ? '<th scope="col">q90 25–48 h recall / prec</th>' : ""}
+    </tr></thead><tbody>${(active.series || []).map(r => `<tr>
+      <th scope="row">${esc(LABEL[r.series] || r.series)}</th>
+      <td class="sw-val-num">${esc(r.threshold)}</td>
+      <td class="sw-val-num">${esc(r.spike_hours)}</td>
+      <td class="sw-val-num">${esc(r.timestral_wql)}</td>
+      <td class="sw-val-num">${esc(r.baseline_wql)} (${esc(String(r.best_baseline || "").replaceAll("_", " "))})</td>
+      <td class="sw-val-num">+${pct(r.skill_vs_baseline)}</td>
+      <td class="sw-val-num">${pct(r.coverage_80)}</td>
+      <td class="sw-val-num">${r.spike_hours > 0 ? `${pct(r["q90_1-6h_recall"])} / ${pct(r["q90_1-6h_precision"])}` : "—"}</td>
+      <td class="sw-val-num">${r.spike_hours > 0 ? `${pct(r["q90_7-24h_recall"])} / ${pct(r["q90_7-24h_precision"])}` : "—"}</td>
+      ${show48 ? `<td class="sw-val-num">${r.spike_hours > 0 ? `${pct(r["q90_25-48h_recall"])} / ${pct(r["q90_25-48h_precision"])}` : "—"}</td>` : ""}
+    </tr>`).join("")}</tbody></table>`;
+  }
+  root.addEventListener("click", e => {
+    const b = e.target.closest("[data-val-h]");
+    if (!b || !latest) return;
+    valHorizon = b.dataset.valH;
+    renderValidation(latest);
+  });
 
   function render(d) {
     latest = d;
     if (big.open) drawBig();
     renderDemand(d);
+    renderValidation(d);
     $("sw-offline").hidden = true; $("sw-body").hidden = false;
     if (d.run_id !== lastRun) { lastRun = d.run_id; if (!visitor) $("sw-feed").replaceChildren(); }
     chatAvailable = !visitor && d.capabilities?.chat !== false;
@@ -172,7 +245,7 @@
       return;
     }
     const box = $("sw-feed"), atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
-    box.innerHTML = conversation(d) || (chatAvailable ? `<li class="dark-empty">Ask a question, or wait for an automatic surge alert.</li>` : "");
+    box.innerHTML = conversation(d) || (chatAvailable ? `<li class="dark-empty">Ask a question about agent risk or session demand.</li>` : "");
     if (atBottom) box.scrollTop = box.scrollHeight;
 
     $("sw-rx").innerHTML = d.prescriptions.slice(0, 4).map(p => `<li class="sw-rx-item">${recommendation(p)}</li>`).join("")
@@ -190,10 +263,11 @@
     $("sw-offline").hidden = false; $("sw-body").hidden = true;
     $("sw-status").textContent = state;
     $("sw-chat-status").textContent = visitor ? "Risk lookup available · Session forecast unavailable" : "Agent risk lookup available · Surge chat is offline";
+    if (data.validation) renderValidation(data);
     if (!visitor) $("sw-feed").replaceChildren();
   }
 
-  // ---- chat: one turn per question or alert; agent work folds into a dropdown, the answer and the
+  // ---- chat: one turn per user question; agent work folds into a dropdown, the answer and the
   //      recommendation are shown on their own.
   const openSteps = new Set();
   const pretty = a => a.replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
@@ -238,20 +312,19 @@
     const turns = [];
     let cur = null;
     for (const e of d.events) {
+      if (e.type === "alert") continue;
       if (e.type === "user_message" && e.to === "approval_gate") { cur = {note: e, steps: []}; turns.push(cur); continue; }
-      if (e.type === "user_message" || e.type === "alert") { cur = {start: e, steps: []}; turns.push(cur); continue; }
-      if (!cur) { cur = {steps: []}; turns.push(cur); }
+      if (e.type === "user_message") { cur = {start: e, steps: []}; turns.push(cur); continue; }
+      if (!cur || cur.note) continue;
       if (e.final) cur.answer = e;
       else { cur.steps.push(e); if (e.prescription) cur.rx = e.prescription; }
     }
     const rx = Object.fromEntries(d.prescriptions.map(p => [p.id, p]));
     return turns.map((t, i) => {
       if (t.note) return `<li class="sw-note-line">${esc(t.note.text)} · ${hhmm(t.note.ts)}</li>`;
-      const key = t.start ? t.start.ts : "t" + i;
+      const key = t.start.ts;
       const working = !t.answer && i === turns.length - 1 && d.busy;
-      const head = !t.start ? "" : t.start.type === "alert"
-        ? `<div class="sw-alert"><span class="sw-alert-label">Surge alert</span>${esc(t.start.text.replace(/^Surge alert:\s*/, ""))}</div>`
-        : `<div class="sw-q"><p>${esc(t.start.text)}</p><time>${hhmm(t.start.ts)}</time></div>`;
+      const head = `<div class="sw-q"><p>${esc(t.start.text)}</p><time>${hhmm(t.start.ts)}</time></div>`;
       const steps = t.steps.length || working ? `<details class="sw-steps" data-key="${esc(key)}"${openSteps.has(key) ? " open" : ""}>
           <summary>${working ? `<span class="sw-dot"></span>${esc(d.busy.split(" · ")[0])} is working` : "Agent work"} · ${t.steps.length} step${t.steps.length === 1 ? "" : "s"}</summary>
           <ol>${t.steps.map(e => `<li><b>${esc(NAMES[e.agent_id] || e.agent_id)}</b>${e.to ? ` → ${esc(NAMES[e.to] || e.to)}` : ""}<span>${esc(e.text.replace(/\*\*|`/g, "").split("\n")[0].slice(0, 160))}</span></li>`).join("")}</ol>

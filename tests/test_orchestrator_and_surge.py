@@ -81,6 +81,18 @@ class OrchestratorAndSurgeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             service.ask("@forecaster   ")
 
+    def test_surge_on_hour_does_not_inject_chat_alerts_or_questions(self):
+        stream = ReadOnlyStream(lambda _: None, db=ObservationDB(), predictor=quantiles)
+        bus = Bus(stream.run_id)
+        with patch("sentinel.surge.agents.clickhouse", return_value=FakeDB()), \
+                patch("sentinel.surge.agents.langfuse", return_value=SimpleNamespace()), \
+                patch("sentinel.surge.agents.create_agent", return_value=SimpleNamespace()), \
+                patch("sentinel.surge.agents.chat", return_value=SimpleNamespace()):
+            agents = SurgeAgents(stream, bus)
+        agents.on_hour(DEFAULT_START)
+        self.assertEqual(len(agents.queue), 0)
+        self.assertEqual(list(bus.events), [])
+
 
 if __name__ == "__main__":
     unittest.main()

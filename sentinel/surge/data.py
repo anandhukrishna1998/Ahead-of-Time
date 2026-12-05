@@ -9,14 +9,20 @@
 Surge threshold per series = 95th percentile of hourly sessions on the training split (before Sept 2026),
 fixed before the replay starts.
 """
+import json
 import logging
 import math
 import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from pathlib import Path
 
-from ..timestral_contract import MODEL, QUANTILES
+from ..timestral_contract import CHECKPOINT, MODEL, QUANTILES
+
+ROOT = Path(__file__).resolve().parents[2]
+EXPERIMENTS_DIR = ROOT / "data" / "experiments"
 
 SERIES = ["all", "claude-sonnet", "claude-opus", "gpt"]
 FAMILIES = SERIES[1:]
@@ -254,3 +260,29 @@ def next_alert(series_outlook, alerted, origin):
         if series_outlook[series]["surge_possible"] and (last is None or origin - last >= 12 * HOUR):
             return series
     return None
+
+
+@lru_cache(maxsize=1)
+def surge_validation(experiments_dir=EXPERIMENTS_DIR):
+    """Load the saved Timestral-28M Surge backtest metrics for 24 h and 48 h horizons."""
+    files = {"h24": "covariates_series.json", "h48": "covariates_series48.json"}
+    loaded = {}
+    for key, filename in files.items():
+        path = Path(experiments_dir) / filename
+        if not path.is_file():
+            return None
+        loaded[key] = json.loads(path.read_text(encoding="utf-8"))
+    return {
+        "source": "AgentLogs Sept 2026 holdout (sessions per hour)",
+        "model": MODEL,
+        "checkpoint": CHECKPOINT,
+        "method": ("Univariate Timestral-28M using 504 hours (21 days) of history at rolling 6-hour origins. "
+                   "Surge threshold = 95th percentile of each series on the training split (< Sept 2026)."),
+        "limitation": ("Only GPT exceeded its training p95 threshold during the Sept 2026 holdout "
+                       "(522 surge hours in 24 h / 1,020 in 48 h); spike precision and recall are 0 where "
+                       "no holdout surge occurred."),
+        "horizons": {
+            key: {"meta": payload["meta"], "series": payload["results"]}
+            for key, payload in loaded.items()
+        },
+    }

@@ -91,6 +91,9 @@ class SurgeDashboardTest(unittest.TestCase):
         self.assertEqual(summary["events"][0]["type"], "alert")
         self.assertEqual(summary["prescriptions"], [])
         self.assertEqual(summary["outlook"]["forecast_origin"], (DEFAULT_START + HOUR).isoformat())
+        self.assertIn("h24", summary["validation"]["horizons"])
+        self.assertIn("h48", summary["validation"]["horizons"])
+        self.assertEqual(len(summary["validation"]["horizons"]["h24"]["series"]), 4)
 
     def test_cannot_block_http_startup_on_clickhouse(self):
         dashboard = DashboardSurge("test-config", "test-python", "test-model")

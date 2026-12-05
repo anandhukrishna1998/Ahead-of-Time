@@ -9,7 +9,7 @@ from contextlib import redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .data import DEFAULT_START, FAMILIES, FORECAST_H, HOUR, REPLAY_END, SERIES, SLICE, Stream, local_quantiles, next_alert
+from .data import DEFAULT_START, FAMILIES, FORECAST_H, HOUR, REPLAY_END, SERIES, SLICE, Stream, local_quantiles, next_alert, surge_validation
 
 
 class ReadOnlyStream(Stream):
@@ -170,7 +170,8 @@ class DashboardSurge:
         with self.lock:
             stream, status, events, cycle = self.stream, self.status, list(self.events), self.cycle
         result = {"status": status, "cycle": cycle, "capabilities": {"chat": False, "decisions": False},
-                  "source": "AgentLogs historical session replay", "seconds_per_hour": self.seconds_per_hour}
+                  "source": "AgentLogs historical session replay", "seconds_per_hour": self.seconds_per_hour,
+                  "validation": surge_validation()}
         if stream:
             latest = stream.latest()
             result.update(stream.chart(forecast=latest), run_id=stream.run_id, outlook=stream.outlook(forecast=latest),

@@ -51,12 +51,14 @@ class PublicViewTest(unittest.TestCase):
                  "forecast": [[i, 2, 3, 4] for i in range(48)]}
         self.surge.summary.return_value = {
             "status": "ready", "cycle": 2, "outlook": {"horizon_hours": 24},
+            "validation": {"source": "AgentLogs Sept 2026 holdout", "horizons": {"h24": {"series": []}}},
             "detail": {"gpt": dict(chart, conversation="private")},
             "events": [dict(alert, prescription="private"), {"agent_id": "operator", "type": "user_message", "text": "private question"}],
             "prescriptions": [{"rationale": "private"}], "busy": "operator question",
         }
         status, view = self.request("GET", "/api/surge")
         self.assertEqual((status, view["access"], view["events"], view["cycle"]), (200, "public", [alert], 2))
+        self.assertIn("h24", view["validation"]["horizons"])
         self.assertEqual((view["prescriptions"], view["busy"]), ([], ""))
         self.assertEqual(view["detail"], {"gpt": chart})
         self.surge.summary.return_value = {"status": "unavailable", "detail": "private integration error"}

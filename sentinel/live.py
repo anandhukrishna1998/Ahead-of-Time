@@ -421,7 +421,7 @@ class PublicHandler(Handler):
     def surge_summary(self, surge):
         _, summary = super().surge_summary(surge)
         fields = ("run_id", "source", "status", "clock", "paused", "seconds_per_hour",
-                  "cycle", "replayed", "outlook", "series", "inference_ms")
+                  "cycle", "replayed", "outlook", "series", "inference_ms", "validation")
         view = {key: summary[key] for key in fields if key in summary}
         view.setdefault("status", "unavailable")
         detail = summary.get("detail")
