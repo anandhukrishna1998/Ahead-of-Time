@@ -144,7 +144,7 @@ class LiveConsole:
             active = [a.copy() for a in agents if a["status"] != "stopped"]
             recent = [a.copy() for a in agents if a["status"] == "stopped"][:18]
             return {"run_id": self.run_id, "started_at": self.started.isoformat(), "now": now().isoformat(),
-                    "source": "Live workers reviewing the bundled public and synthetic telemetry",
+                    "source": "Live workers reviewing synthetic twin telemetry for five demo domains (education, finance, healthcare, legal, news)",
                     "agents": active + recent, "events": list(self.events)[:80], "minutes": list(self.minutes)[-300:],
                     "forecast": self.forecast, "prescription": self.proposal, "storage": self.store.status(),
                     "decisions": self.store.decisions()[-15:][::-1]}
@@ -202,8 +202,16 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local():
             return self.reply(403, {"error": "Loopback access required."})
         path = urlsplit(self.path).path
+        surge = getattr(self.server, "surge", None)
         if path == "/api/state":
-            return self.reply(200, self.server.console.snapshot())
+            state = self.server.console.snapshot()
+            if surge:  # the Agent Map shows only the Surge agents
+                state["agents"], state["events"] = surge.agent_map()
+            return self.reply(200, state)
+        if path == "/api/surge":
+            if not surge:
+                return self.reply(404, {"error": "Surge is not enabled. Start with --surge."})
+            return self.reply(200, surge.summary())
         if path == "/health":
             return self.reply(200, {"service": "sentinel-live", "run_id": self.server.console.run_id})
         assets = {"/": ("index.html", "text/html; charset=utf-8"), "/index.html": ("index.html", "text/html; charset=utf-8"),
@@ -218,8 +226,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_body(200, mime, (ROOT / "dashboard" / name).read_bytes())
 
     def do_POST(self):
-        if self.path != "/api/decisions":
+        routes = ("/api/decisions", "/api/surge/chat", "/api/surge/decisions")
+        if self.path not in routes:
             return self.reply(404, {"error": "Unknown route."})
+        surge = getattr(self.server, "surge", None)
+        if self.path.startswith("/api/surge/") and not surge:
+            return self.reply(404, {"error": "Surge is not enabled. Start with --surge."})
         origin = self.headers.get("Origin")
         if not self.local() or (origin and origin != "http://" + self.headers.get("Host", "")):
             return self.reply(403, {"error": "Local operator access required."})
@@ -232,9 +244,16 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length))
             if not isinstance(body, dict):
                 raise ValueError("Invalid decision.")
-            result = self.server.console.decide(body.get("id"), body.get("decision"))
-        except (UnicodeError, ValueError):
-            return self.reply(400, {"error": "Invalid decision request."})
+            if self.path == "/api/surge/chat":
+                surge.ask(body.get("text"))
+                return self.reply(202, {"queued": True})
+            if self.path == "/api/surge/decisions":
+                result = surge.decide(body.get("id"), body.get("decision"))
+            else:
+                result = self.server.console.decide(body.get("id"), body.get("decision"))
+        except (UnicodeError, ValueError) as err:
+            message = str(err) if self.path == "/api/surge/chat" else "Invalid decision request."
+            return self.reply(400, {"error": message})
         except RuntimeError as err:
             return self.reply(409, {"error": str(err)})
         self.reply(200, result)
@@ -247,6 +266,8 @@ def main():
     parser.add_argument("--journal", type=Path, default=ROOT / "build/live.sqlite3")
     parser.add_argument("--clickhouse-config", type=Path)
     parser.add_argument("--timestral-endpoint", type=Path, help="Private endpoint descriptor inside the AWS VPC")
+    parser.add_argument("--surge", action="store_true",
+                        help="Also run Sentinel Surge (replay, Timestral forecasts, Mistral agents); needs .env")
     args = parser.parse_args()
     predictor = None
     if args.timestral_endpoint:
@@ -256,6 +277,11 @@ def main():
     console = LiveConsole(store, args.bundle, predictor)
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         server.console = console
+        server.surge = None
+        if args.surge:
+            from .surge.service import SurgeService
+            server.surge = SurgeService()
+            server.surge.start()
         signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=server.shutdown, daemon=True).start())
         console.start()
         try:

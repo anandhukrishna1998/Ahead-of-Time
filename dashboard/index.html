@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>Chart Explorer · Sentinel</title>
-  <meta name="sentinel-surge-url" content="http://127.0.0.1:8765">
   <link rel="stylesheet" href="/live.css">
   <link rel="stylesheet" href="/surge-widget.css">
   <script defer src="/agent-graph.js"></script>
@@ -109,7 +108,7 @@
     </section>
 
     <section class="view panel forecast" id="forecast" aria-labelledby="forecast-title" hidden>
-      <div class="panel-head"><div><h2 id="forecast-title">Workload forecast</h2><p id="forecast-detail">Waiting for completed minutes.</p></div>
+      <div class="panel-head"><div><h2 id="forecast-title">Workload forecast · synthetic twin domains</h2><p id="forecast-detail">Waiting for completed minutes.</p></div>
         <div class="selects"><label>Workload<select id="workload-select" disabled></select></label><label>Signal<select id="target-select"><option value="review_items">Source records needing review</option><option value="tool_calls">Live tool calls</option><option value="flagged_sessions">Workers with blocked operations</option><option value="policy_alert_rate">Denied per 100 live calls</option><option value="audit_coverage">Live audit coverage</option></select></label></div>
       </div>
       <div class="forecast-grid">

@@ -9,6 +9,7 @@
 Surge threshold per series = 95th percentile of hourly sessions on the training split (before Sept 2026),
 fixed before the replay starts.
 """
+import logging
 import threading
 import time
 import uuid
@@ -109,22 +110,30 @@ class Stream:
                 time.sleep(0.2)
                 continue
             time.sleep(self.seconds_per_hour * SLICE / HOUR)
-            end = self.clock + SLICE
-            batch = []
-            while self.cursor < len(self.sessions) and self.sessions[self.cursor][1] < end:
-                batch.append([self.run_id, *self.sessions[self.cursor]])
-                self.cursor += 1
-            if batch:
-                self.db.insert("agentlogs.live_sessions", batch,
-                               column_names=["run_id", "session_id", "created_at", "model_family", "is_failed",
-                                             "is_timed_out", "error_category", "premium_requests"])
-            with self.lock:
-                self.replayed += len(batch)
-                self.clock = end
-            if end.minute == 0:
-                self._read_closed_hour(end - HOUR)
-                self.forecast(end)
-                self.on_hour(end)
+            try:
+                self._step()
+            except Exception:  # a ClickHouse or model hiccup must not end the replay silently
+                logging.exception("Surge replay step failed; retrying")
+                time.sleep(5)
+
+    def _step(self):
+        end = self.clock + SLICE
+        cursor, batch = self.cursor, []
+        while cursor < len(self.sessions) and self.sessions[cursor][1] < end:
+            batch.append([self.run_id, *self.sessions[cursor]])
+            cursor += 1
+        if batch:
+            self.db.insert("agentlogs.live_sessions", batch,
+                           column_names=["run_id", "session_id", "created_at", "model_family", "is_failed",
+                                         "is_timed_out", "error_category", "premium_requests"])
+        with self.lock:
+            self.cursor = cursor
+            self.replayed += len(batch)
+            self.clock = end
+        if end.minute == 0:
+            self._read_closed_hour(end - HOUR)
+            self.forecast(end)
+            self.on_hour(end)
 
     def _read_closed_hour(self, hour):
         rows = self.db.query("SELECT series_id, sum(sessions) FROM agentlogs.live_hourly WHERE run_id = {r:String} "
@@ -198,7 +207,7 @@ class Stream:
             return [{"hour": (last - HOUR * (hours - i)).strftime("%a %d %H:00"),
                      "sessions": self.actuals[series].get(last - HOUR * (hours - i))} for i in range(hours)]
 
-    def chart(self, hours_back=48):
+    def chart(self, hours_back=24):
         origin, fc = self.latest()
         with self.lock:
             series = {}
@@ -207,6 +216,4 @@ class Stream:
                          self.actuals[s].get(origin - HOUR * (hours_back - i))] for i in range(hours_back)]
                 future = [[(origin + HOUR * i).isoformat(), *fc[s][i]] for i in range(HORIZON_H)]
                 series[s] = {"threshold": self.threshold[s], "past": past, "forecast": future}
-            return {"origin": origin.isoformat(), "clock": self.clock.isoformat(), "replayed": self.replayed,
-                    "inference_ms": self.inference_ms, "paused": self.paused.is_set(), "series": series,
-                    "forecasts_made": len(self.forecasts)}
+            return {"clock": self.clock.isoformat(), "paused": self.paused.is_set(), "series": series}

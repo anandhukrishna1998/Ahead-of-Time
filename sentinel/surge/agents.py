@@ -9,7 +9,7 @@ Deterministic services:
   validator       checks every prescribed number against the live forecast
   approval_gate   nothing is applied without the operator's approval
 
-Every handoff, tool call and answer is published on the Bus, which the chat and the 3D graph render.
+Every handoff, tool call and answer is published on the Bus, which the dashboard renders.
 """
 import json
 import threading
@@ -62,7 +62,7 @@ def now():
 
 
 class Bus:
-    """In-memory feed of agent activity for the UI (chat + graph)."""
+    """In-memory feed of agent activity for the dashboard (Surge page and Agent Map)."""
 
     def __init__(self, run_id):
         self.run_id = run_id
@@ -70,7 +70,6 @@ class Bus:
         self.events = deque(maxlen=400)
         self.agents = {a: {"id": a, "name": n, "role": r, "parent_id": p, "status": "idle", "started_at": now(),
                            "updated_at": now(), "message": ""} for a, (n, r, p) in AGENTS.items()}
-        self.usage = {"input": 0, "output": 0, "cost_usd": 0.0, "llm_calls": 0, "conversations": 0}
         self.prescriptions = []
         self.busy = ""
 
@@ -81,7 +80,7 @@ class Bus:
             self.events.append(event)
             a = self.agents.get(agent)
             if a:
-                a.update(updated_at=event["ts"], message=text[:140], status="active")
+                a.update(updated_at=event["ts"], message=text[:140])
         return event
 
     def status(self, agent, status):
@@ -90,10 +89,13 @@ class Bus:
 
     def snapshot(self):
         with self.lock:
-            return {"run_id": self.run_id, "now": now(), "agents": [a.copy() for a in self.agents.values()],
-                    "events": list(self.events)[::-1][:120], "chat": list(self.events),
-                    "usage": {**self.usage, "cost_usd": round(self.usage["cost_usd"], 5)},
-                    "prescriptions": list(self.prescriptions), "busy": self.busy}
+            return {"run_id": self.run_id, "agents": [a.copy() for a in self.agents.values()],
+                    "events": list(self.events)[::-1], "prescriptions": [p.copy() for p in self.prescriptions],
+                    "busy": self.busy}
+
+    def set_busy(self, label):
+        with self.lock:
+            self.busy = label
 
 
 def _short(value, limit=600):
@@ -156,7 +158,11 @@ class SurgeAgents:
         def get_forecast_revisions(series: str, target_hour: str) -> str:
             """How the forecast for one future hour changed as new data streamed in. target_hour like
             '2026-09-03 14:00' (UTC)."""
-            target = datetime.fromisoformat(target_hour.replace(" ", "T")).replace(tzinfo=timezone.utc, minute=0)
+            try:
+                target = datetime.fromisoformat(target_hour.strip().replace(" ", "T")).replace(
+                    tzinfo=timezone.utc, minute=0, second=0, microsecond=0)
+            except ValueError:
+                return json.dumps({"error": "target_hour must look like '2026-09-03 14:00'"})
             return report("forecaster", "get_forecast_revisions", {"series": series, "target_hour": target_hour},
                           {"series": series, "target_hour": target_hour,
                            "revisions": stream.revisions(pick(series) or "all", target)})
@@ -164,7 +170,10 @@ class SurgeAgents:
         @tool
         def get_recent_actuals(series: str, hours: int = 24) -> str:
             """Observed sessions per hour for one series over the last `hours` closed hours (from ClickHouse)."""
-            hours = max(1, min(int(hours), 72))
+            try:
+                hours = max(1, min(int(hours), 72))
+            except (TypeError, ValueError):
+                hours = 24
             return report("forecaster", "get_recent_actuals", {"series": series, "hours": hours},
                           {"series": series, "actuals": stream.recent(pick(series) or "all", hours)})
 
@@ -305,7 +314,7 @@ class SurgeAgents:
                 finally:
                     for a in ("orchestrator", "forecaster", "impact_analyst", "validator"):
                         self.bus.status(a, "idle")
-                    self.bus.busy = ""
+                    self.bus.set_busy("")
                     pause_stream(False)
 
     def converse(self, text, kind):
@@ -316,7 +325,7 @@ class SurgeAgents:
                 target, text = agent, text[len(mention):].strip()
         if kind == "chat":
             self.bus.emit("user_message", "operator", text, to=target)
-        self.bus.busy = AGENTS[target][0]
+        self.bus.set_busy(AGENTS[target][0])
         handler = CostTrackingHandler()
         origin, _ = self.stream.latest()
         with propagate_attributes(trace_name=f"surge-{kind}", session_id=self.stream.run_id,
@@ -343,18 +352,9 @@ class SurgeAgents:
         self.bus.emit("agent_message", target, answer, to="operator", final=True)
         self.memory.append(("Operator" if kind == "chat" else "Stream alert", text))
         self.memory.append((AGENTS[target][0], answer[:1200]))
-        with self.bus.lock:
-            u = self.bus.usage
-            for k in ("input", "output", "llm_calls"):
-                u[k] += handler.totals[k]
-            u["cost_usd"] += handler.totals["cost_usd"]
-            u["conversations"] += 1
-        self.bus.emit("usage", "orchestrator", f"{handler.totals['llm_calls']} Mistral calls · "
-                      f"{handler.totals['total']} tokens · ${handler.totals['cost_usd']:.4f}",
-                      trace_url=self.lf.get_trace_url(trace_id=self.trace_id), **handler.totals)
         self.lf.flush()
 
-    def decide(self, prescription_id, decision, reason=""):
+    def decide(self, prescription_id, decision):
         if decision not in ("approve", "reject"):
             raise ValueError("decision must be approve or reject")
         with self.bus.lock:
@@ -363,20 +363,19 @@ class SurgeAgents:
                 raise ValueError("No prescription awaiting approval with that id")
             status = {"approve": "approved", "reject": "rejected"}[decision]
             item["status"] = status
-        self.bus.emit("user_message", "operator", f"{status.capitalize()} {item['action']} for {item['series']}"
-                      + (f": {reason}" if reason else ""), to="approval_gate")
+        self.bus.emit("user_message", "operator", f"{status.capitalize()} {item['action']} for {item['series']}",
+                      to="approval_gate")
         self.bus.emit("agent_message", "approval_gate",
                       f"Recorded {decision}d · applied to the replay only (no provider change)" if decision == "approve"
                       else "Recorded rejected · nothing applied", to="orchestrator")
-        self._record("operator", "approval", status, {**item, "reason": reason})
-        self.lf.create_score(name="human_approval", value=status, trace_id=item["trace_id"],
-                             data_type="CATEGORICAL", comment=reason or None)
+        self._record("operator", "approval", status, dict(item), trace_id=item["trace_id"])
+        self.lf.create_score(name="human_approval", value=status, trace_id=item["trace_id"], data_type="CATEGORICAL")
         self.lf.flush()
         return item
 
-    def _record(self, agent, kind, status, payload):
+    def _record(self, agent, kind, status, payload, trace_id=None):
         self.db.insert("sentinel.agent_outputs",
-                       [[self.stream.run_id, getattr(self, "trace_id", ""), agent, kind, status,
+                       [[self.stream.run_id, trace_id or self.trace_id, agent, kind, status,
                          json.dumps(payload, default=str)]],
                        column_names=["run_id", "trace_id", "agent", "kind", "status", "payload"])
 

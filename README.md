@@ -35,27 +35,27 @@ python -m infra.deploy_live --profile PROFILE --region eu-west-3
 
 ## Sentinel Surge: forecast agent-demand surges and ask the agents
 
-A second console streams the **real** AgentLogs sessions (September 2026 holdout) into ClickHouse and forecasts session
-demand for the next 24 hours, per model family. On real data Timestral catches 95% of surge hours 1–6 h ahead with
-about 30% typical error, against 34% for the best naive rule (`python -m sentinel.experiments.covariate_backtest targets`).
+Everything runs in the dashboard. Start it with Surge enabled (it reads the ClickHouse, Mistral and Langfuse keys from
+`.env`), then open http://127.0.0.1:8001/#surge.
 
 ```sh
-python -m sentinel.surge            # http://127.0.0.1:8765
+python -m sentinel.live --port 8001 --surge
 ```
 
-- **Stream:** `agentlogs.live_sessions` ← accelerated replay (1 simulated hour every 10 s); the materialized view
-  `agentlogs.live_hourly_mv` keeps hourly counts; every closed hour Timestral-28M writes a new 24 h forecast
-  (q10/q50/q90) to `agentlogs.live_forecasts`. Surge = above the 95th percentile of the training history.
-- **Agents (LangChain/LangGraph, Mistral Large 4):** an orchestrator that talks to you, a forecaster (live forecast,
-  revisions, actuals) and an impact analyst (real surge history, action playbook, impact at q50/q90). A deterministic
-  validator checks every prescribed number; nothing applies until a human approves.
-- **Chat:** ask anything, or address `@forecaster` / `@analyst` directly. Agent hand-offs and tool calls appear inline
-  and animate in the 3D graph. A q90 crossing starts an investigation automatically. The replay pauses while the
-  agents deliberate.
-- **Observability:** one Langfuse trace per conversation with every Mistral call (tokens, cost, latency) and every
-  tool call; approvals are recorded in `sentinel.agent_outputs` and as a `human_approval` score.
+| In the dashboard | What you see |
+| --- | --- |
+| **Surge Forecast** (sidebar) | The next 24 hours of agent sessions per model family (all, Claude Sonnet, Claude Opus, GPT): observed line, Timestral q10–q90 band and median, the surge threshold, and a Normal / Surge possible / Surge expected badge. Re-forecast every simulated hour. |
+| **Ask the agents** (top bar, every page) | Chat with the orchestrator, or write `@forecaster` / `@analyst` to ask one agent directly. Hand-offs between agents and their answers appear as they happen. When a q90 forecast crosses the threshold, the agents investigate on their own and post an alert. |
+| **Prescriptions** (Surge Forecast) | The action the agents propose for the peak (for example raise quota headroom or reroute overflow), with q50 and q90. A validator checks the numbers against the live forecast; nothing applies until you click **Approve**. |
+| **Agent Map** (sidebar) | The six Surge agents and their messages: orchestrator, forecaster and impact analyst (Mistral Large 4), plus the stream replayer, validator and approval gate. |
 
-The batch three-agent run over the digital twin is `python -m sentinel.orchestrator run --cutoff ...`.
+How it works: the real AgentLogs sessions of September 2026 replay into `agentlogs.live_sessions` (one simulated hour
+every 10 s); the materialized view `agentlogs.live_hourly_mv` keeps hourly counts; each closed hour Timestral-28M
+writes a 24 h forecast to `agentlogs.live_forecasts`. A surge is an hour above the 95th percentile of the training
+history. On real data Timestral catches 95% of surge hours 1–6 h ahead with about 30% typical error, against 34% for
+the best naive rule (`python -m sentinel.experiments.covariate_backtest targets`). The replay pauses while the agents
+deliberate. Each conversation is one Langfuse trace with every Mistral call (tokens, cost, latency) and tool call;
+decisions are stored in `sentinel.agent_outputs` and as a `human_approval` score.
 
 ## Run the importer
 
