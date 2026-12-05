@@ -1,0 +1,13 @@
+version: 0.2
+phases:
+  install:
+    runtime-versions:
+      python: 3.12
+    commands:
+      - python -m pip install -r requirements.txt chdb==4.5.1
+  build:
+    commands:
+      - python -m unittest tests.test_data
+      - python -m sentinel prepare
+      - python -m tests.verify_bundle
+      - aws s3 cp build/sentinel-dataset.zip "s3://${DATA_BUCKET}/datasets/${CODEBUILD_RESOLVED_SOURCE_VERSION}/sentinel-dataset.zip" --only-show-errors

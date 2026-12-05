@@ -1,0 +1,10 @@
+*.local.json
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+.pytest_cache/
+build/
+*.pem
+*.key
