@@ -421,7 +421,11 @@
     if (id || /unauthori[sz]ed|malicious|rogue|\bpolicy\b|\bdeni(ed|al|als)\b/i.test(question)) answer = await window.SentinelAgentRisk.answer(id);
     else if (/\b(surge|demand|sessions?|capacity|prescri\w*|recommend\w*|peak|forecast|threshold|quota|headroom|gpt|claude|sonnet|opus|families)\b/i.test(question)) answer = visitorDemand(question);
     else if (/\brisk\b|\belevated\b/i.test(question)) answer = await window.SentinelAgentRisk.answer();
-    else answer = "Choose an agent-risk or session-demand question below, or ask about the forecast for GPT, Claude Sonnet or Claude Opus.";
+    else if (/^(?:(?:hi|hello|hey)(?: there)?|good (?:morning|afternoon|evening)|help|what can you do)$/.test(normalize(question))) {
+      const risk = await window.SentinelAgentRisk.answer();
+      answer = "Hi! I can look up agent risk and session demand.\n\n10-minute agent risk from the synthetic replay\n" + risk +
+        "\n\nFor session demand, try “Is GPT likely to surge?”";
+    } else answer = "Choose an agent-risk or session-demand question below, or ask about the forecast for GPT, Claude Sonnet or Claude Opus.";
     reply.textContent = answer;
   }
   $("sw-risk-question").addEventListener("click", () => visitor ? visitorQuestion(window.SentinelAgentRisk.question) : answerRisk());
