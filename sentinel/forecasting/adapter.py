@@ -13,6 +13,8 @@ from sentinel.config import get_settings
 
 QUANTILES = (0.1, 0.5, 0.9)
 TARGETS = ("flagged_sessions", "alert_rate", "audit_coverage")
+# Shared AgentLogs hourly targets
+SHARED_TARGETS = ("incidents", "failure_rate", "failed")
 
 _forecaster = None
 _forecaster_id: str | None = None
@@ -133,9 +135,24 @@ def _real_forecast(history: np.ndarray, horizon: int, forecaster) -> dict[float,
     return out
 
 
+def _clip_kwargs_for(target: str) -> dict[str, float]:
+    if target in {"audit_coverage", "failure_rate"}:
+        return {"clip_min": 0.0, "clip_max": 1.0}
+    if target in {
+        "flagged_sessions",
+        "alert_rate",
+        "incidents",
+        "failed",
+        "sessions",
+    }:
+        return {"clip_min": 0.0}
+    return {}
+
+
 def predict_timestral(
     history_by_target: dict[str, np.ndarray],
     horizon: int | None = None,
+    targets: tuple[str, ...] | None = None,
 ) -> ForecastResult:
     """Forecast each target independently; returns q10/q50/q90 trajectories."""
     settings = get_settings()
@@ -145,14 +162,11 @@ def predict_timestral(
     t0 = time.perf_counter()
     quantiles: dict[str, dict[float, np.ndarray]] = {}
     hist_len = 0
-    for target in TARGETS:
+    target_names = targets or tuple(history_by_target.keys()) or TARGETS
+    for target in target_names:
         hist = np.asarray(history_by_target.get(target, []), dtype=float)
         hist_len = max(hist_len, hist.size)
-        clip_kwargs: dict[str, float] = {}
-        if target == "audit_coverage":
-            clip_kwargs = {"clip_min": 0.0, "clip_max": 1.0}
-        elif target in {"flagged_sessions", "alert_rate"}:
-            clip_kwargs = {"clip_min": 0.0}
+        clip_kwargs = _clip_kwargs_for(target)
         if forecaster is None:
             quantiles[target] = _mock_forecast(hist, horizon, **clip_kwargs)
         else:

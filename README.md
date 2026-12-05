@@ -52,7 +52,17 @@ uv run python -m sentinel prepare
 uv run python -m sentinel load --config clickhouse.local.json
 ```
 
-## Forecast / prescribe MVP
+## Shared hackathon dataset (primary)
+
+Reads `sessions_hourly` / AgentLogs risk flags; writes `forecasts` + `agent_outputs`.
+
+```bash
+uv run python scripts/run_shared_cycle.py --horizon-hours 24 --lookback-hours 168
+```
+
+Origin defaults to end of the **train** split (2026-08-31) so the 24h horizon lands in **holdout**.
+
+## Forecast / prescribe MVP (synthetic twin fallback)
 
 ```bash
 cp .env.example .env   # Mistral + Langfuse keys

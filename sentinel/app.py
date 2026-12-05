@@ -31,6 +31,76 @@ def _init_state() -> None:
         st.session_state.cutoff = None
     if "scenario_ready" not in st.session_state:
         st.session_state.scenario_ready = False
+    if "shared_cycle" not in st.session_state:
+        st.session_state.shared_cycle = None
+    if "shared_investigation" not in st.session_state:
+        st.session_state.shared_investigation = None
+
+
+def shared_mode() -> None:
+    """Operator view on shared sessions_hourly + AgentLogs → forecasts/agent_outputs."""
+    from datetime import timedelta
+
+    from sentinel.agent.shared_workflow import investigate_shared
+    from sentinel.forecasting.shared_pipeline import run_shared_forecast_cycle
+    from sentinel.storage.shared import load_shared_forecast, read_hourly_history
+
+    st.subheader("Shared AgentLogs / sessions_hourly")
+    st.caption("Writes to sentinel.forecasts and sentinel.agent_outputs on ClickHouse Cloud.")
+
+    if st.button("Run Timestral on train→holdout origin", type="primary"):
+        with st.spinner("Forecasting shared series…"):
+            st.session_state.shared_cycle = run_shared_forecast_cycle(
+                series_ids=("all", "claude-sonnet", "gpt"),
+                lookback_hours=168,
+                horizon_hours=24,
+            )
+
+    cycle = st.session_state.shared_cycle
+    if not cycle:
+        st.info("Run a shared forecast cycle to populate forecasts.")
+        return
+
+    st.write(
+        {
+            "origin": str(cycle["origin"]),
+            "forecast_rows_written": cycle["forecast_rows_written"],
+            "alerts": cycle["alert_dicts"],
+        }
+    )
+    series = st.selectbox("Series", list(cycle["forecasts"].keys()))
+    fc = cycle["forecasts"][series]
+    hist = read_hourly_history(series, cycle["origin"], lookback_hours=72)
+    fig = go.Figure()
+    if not hist.empty:
+        fig.add_trace(
+            go.Scatter(x=hist["bucket"], y=hist["incidents"], name="observed incidents", mode="lines")
+        )
+    future_x = [cycle["origin"] + timedelta(hours=s) for s in range(1, fc.horizon + 1)]
+    if "incidents" in fc.quantiles:
+        fig.add_trace(go.Scatter(x=future_x, y=fc.quantiles["incidents"][0.9], name="q90", line=dict(dash="dot")))
+        fig.add_trace(go.Scatter(x=future_x, y=fc.quantiles["incidents"][0.5], name="q50"))
+        fig.add_trace(go.Scatter(x=future_x, y=fc.quantiles["incidents"][0.1], name="q10", line=dict(dash="dot")))
+    fig.update_layout(title=f"Incidents — {series} ({fc.model_id})", height=360)
+    st.plotly_chart(fig, use_container_width=True)
+
+    if st.button("Investigate + prescribe (writes agent_outputs)"):
+        alerts = cycle["alerts"]
+        pick = next((a for a in alerts if a.workload_id == series), alerts[0] if alerts else None)
+        with st.spinner("Investigating…"):
+            st.session_state.shared_investigation = investigate_shared(
+                series_id=series,
+                forecast_id=fc.forecast_id,
+                origin=cycle["origin"],
+                alert_severity=pick.severity if pick else "elevated",
+                alert_reason=pick.reason if pick else "manual_review",
+            )
+    inv = st.session_state.shared_investigation
+    if inv:
+        st.json(inv["proposal"])
+        st.caption(f"run_id={inv['run_id']} trace={inv.get('trace_id')}")
+        stored = load_shared_forecast(fc.forecast_id)
+        st.write(f"forecast rows in CH for this id: {len(stored)}")
 
 
 def ensure_schema() -> None:
@@ -94,6 +164,11 @@ def main() -> None:
     _init_state()
     st.title("Sentinel")
     st.subheader("Predictive AI security control plane for agent populations")
+
+    mode = st.sidebar.radio("Data mode", ["Shared Cloud tables", "Synthetic twin"], index=0)
+    if mode == "Shared Cloud tables":
+        shared_mode()
+        return
 
     with st.sidebar:
         st.header("Setup")
