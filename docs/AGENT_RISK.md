@@ -35,6 +35,19 @@ All four methods flagged 42 of the 52 positive windows following a previously ob
 
 At 11:01 UTC, an education agent had one peer-linked denial in its previous two minutes. Five other agents in that workload had recent denials. Timestral projected a median of 5.279702663421631 denied calls for the entire workload over the next ten minutes, with a 10th-to-90th-percentile range of 0 to 12.520957946777344. Its combined individual risk was 16.87% and its telemetry-only estimate was 29.90%. Both exceeded their respective development thresholds of 7.06% and 2.14%. [Inspect that replay minute](https://8vtagnh4o2.execute-api.eu-west-3.amazonaws.com/api/agent-risk?as_of=2026-10-13T11%3A01%3A00Z).
 
+## Check on fresh simulated agents
+
+After freezing the model and alert policy, we generated five more three-hour cohorts using seeds 1001 through 1005, the published activity profile and the same simulator. Each cohort contained 100 new agents. The experiment used the private EC2 Timestral service and the deployed coefficients and thresholds. It scored 78,420 agent-minute windows, including 560 positives, and excluded 680 windows with missing agent history and 1,400 with unobserved future outcomes.
+
+| Method | True alerts | False alerts | Brier score |
+| --- | ---: | ---: | ---: |
+| Original recent-denial rule | 210 | 350 | 0.006126 |
+| Six telemetry inputs | 210 | 359 | 0.005625 |
+| Telemetry plus Timestral, alert on combined score alone | 210 | 557 | 0.005602 |
+| Published rule requiring telemetry corroboration | 210 | 186 | 0.005602 |
+
+Across these cohorts the workload forecast modestly improved probability accuracy overall and on three of the five individual cohorts. Every method alerted in 210 of 260 repeat-denial positive windows and zero of 300 first-denial positive windows. The generator assigns an initial incident without a reliable preceding behavioral signal. Evidence of production performance or intent would require independently labeled operational sessions. The frozen evaluation can be reproduced from a checkout on the private host with `python -m sentinel.experiments.risk_holdout`.
+
 ## Observability
 
 In Langfuse, the `sentinel-agent-risk.fit` trace records fit time, coverage and held-out comparisons. Its `sentinel-agent-risk.timestral` child records the pinned checkpoint, numeric history and request counts, and measured inference time. The `sentinel-agent-risk.score` traces record scoring latency, scoring modes and aggregate alert counts per inspected replay minute. Repeated polls for the same cutoff are deduplicated. A bounded background queue exports these measurements. Per-agent features, raw events, visitor questions and credentials stay outside the trace payload.
@@ -44,3 +57,5 @@ Operators can inspect acknowledgement and failure counts and the latest fit and 
 ```sh
 /opt/sentinel-live/venv/bin/python -m sentinel.risk_observability --config /etc/sentinel-live/langfuse.json --verify-trace FIT_TRACE_ID --require-timestral
 ```
+
+The backend-only rollout used `infra.deploy_live --dashboard-revision 14c91362cd52d46967c4b63519e7ef4c80134b87` to retain the eight assets already served publicly. Subsequent deployments can pass the same revision to reproduce that frontend.
