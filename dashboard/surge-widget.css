@@ -7,6 +7,12 @@
 .sw-badge { font-size: 11px; font-weight: 650; padding: 2px 7px; border-radius: 3px; background: #2c3a31; color: var(--green); }
 .sw-badge.possible { background: #3d3420; color: var(--amber); } .sw-badge.surge { background: #452a26; color: #ff9c8f; }
 .sw-spark { width: 100%; height: 56px; display: block; margin: 8px 0 6px; }
+.demand-chart { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 3px 7px; margin: 12px 0 6px; }
+.demand-chart .sw-spark { width: 100%; height: 100px; margin: 0; }
+.demand-chart .sw-spark * { vector-effect: non-scaling-stroke; }
+.demand-axis-y, .demand-axis-x { display: flex; justify-content: space-between; color: var(--dim); font: 10px var(--mono); }
+.demand-axis-y { flex-direction: column; align-items: flex-end; }
+.demand-axis-x { grid-column: 2; }
 .sw-note { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .sw-note b { color: var(--ink); }
 .sw-chat-toggle { margin-right: 12px; }
@@ -22,6 +28,9 @@
 .sw-ev.alert { border-color: var(--amber); background: #2f2a1d; }
 .sw-who { font-size: 11.5px; color: var(--muted); font-weight: 600; } .sw-who time { font-weight: 400; color: var(--dim); margin-left: 4px; }
 .sw-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.sw-risk-query { padding: 10px 16px; border-top: 1px solid var(--edge); }
+#sw-risk-question { text-align: left; color: var(--accent); font-size: 12px; }
+#sw-risk-answer { margin: 8px 0 0; font-size: 13px; overflow-wrap: anywhere; }
 .sw-ask { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--edge); }
 .sw-ask input { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--strong-edge); border-radius: 4px; background: var(--field); color: var(--ink); font: inherit; }
 .sw-error { color: #ff9c8f; padding: 0 16px 12px; font-size: 12.5px; }

@@ -2,6 +2,7 @@ import http.client
 import json
 import threading
 import unittest
+from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer
 
 from sentinel.live import Handler
@@ -28,10 +29,17 @@ class FakeSurge:
         self.asked.append(text)
 
 
+class FakeRisk:
+    def snapshot(self, as_of=None):
+        return {"as_of": as_of.isoformat() if as_of else None, "agents": []}
+
+
 class SurgeRoutesTest(unittest.TestCase):
-    def serve(self, surge):
+    def serve(self, surge, surge_status=None):
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         server.console, server.surge = FakeConsole(), surge
+        server.surge_status = surge_status
+        server.risk = FakeRisk()
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -54,6 +62,23 @@ class SurgeRoutesTest(unittest.TestCase):
         port = self.serve(FakeSurge())
         self.assertEqual(self.call(port, "GET", "/api/state")[1]["agents"], [{"id": "orchestrator"}])
         self.assertEqual(self.call(port, "GET", "/api/surge"), (200, {"run_id": "r"}))
+
+    def test_surge_startup_does_not_hide_risk_or_route_chat_to_missing_agents(self):
+        port = self.serve(None, "warming_up")
+        status, surge = self.call(port, "GET", "/api/surge")
+        self.assertEqual((status, surge["status"], surge["capabilities"]["chat"]), (200, "warming_up", False))
+        self.assertEqual(self.call(port, "GET", "/api/agent-risk")[0], 200)
+        self.assertEqual(self.call(port, "POST", "/api/surge/chat", {"text": "hello"},
+                                   {"Content-Type": "application/json"})[0], 503)
+
+    def test_agent_risk_supports_current_and_explicit_replay_time(self):
+        port = self.serve(FakeSurge())
+        self.assertEqual(self.call(port, "GET", "/api/agent-risk"), (200, {"as_of": None, "agents": []}))
+        cutoff = datetime(2026, 10, 13, 10, 25, tzinfo=timezone.utc)
+        path = "/api/agent-risk?as_of=2026-10-13T10%3A25%3A00Z"
+        self.assertEqual(self.call(port, "GET", path), (200, {"as_of": cutoff.isoformat(), "agents": []}))
+        for invalid in ("as_of=", "as_of=2026-10-13", "as_of=bad", "as_of=x&as_of=y", "origin=now"):
+            self.assertEqual(self.call(port, "GET", "/api/agent-risk?" + invalid)[0], 400)
 
     def test_chat_needs_same_origin_json(self):
         surge = FakeSurge()

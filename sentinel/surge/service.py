@@ -6,7 +6,7 @@ dashboard: the Surge Forecast page (summary) and the Agent Map (agents + events)
 import threading
 
 from .agents import Bus, SurgeAgents
-from .data import DEFAULT_START, Stream
+from .data import DEFAULT_START, REPLAY_END, Stream
 
 MAX_QUEUE = 3
 MAX_QUESTION = 1000
@@ -47,13 +47,17 @@ class SurgeService:
     def summary(self):
         """The Surge Forecast page: 24 h outlook per series, the conversation, and prescriptions."""
         snap = self.bus.snapshot()
-        chart = self.stream.chart(hours_back=24)
+        latest = self.stream.latest()
+        chart = self.stream.chart(hours_back=24, forecast=latest)
         events = [{"ts": e["ts"], "type": e["type"], "agent_id": e["agent_id"], "to": e["data"].get("to"),
                    "final": bool(e["data"].get("final")),
                    "text": e["text"][:2000 if e["data"].get("final") else 600]}
                   for e in snap["events"] if e["type"] in ("user_message", "alert", "agent_message")][:30][::-1]
         return {"run_id": snap["run_id"], "busy": snap["busy"], "clock": chart["clock"], "paused": chart["paused"],
-                "outlook": self.stream.outlook(), "series": chart["series"], "events": events,
+                "status": "finished" if self.stream.clock >= REPLAY_END else "ready",
+                "source": "AgentLogs historical session replay", "seconds_per_hour": self.stream.seconds_per_hour,
+                "capabilities": {"chat": True, "decisions": True},
+                "outlook": self.stream.outlook(forecast=latest), "series": chart["series"], "events": events,
                 "prescriptions": [{k: p[k] for k in ("id", "series", "action", "peak_hour", "peak_q50", "peak_q90",
                                                      "status")} for p in snap["prescriptions"][:4]]}
 

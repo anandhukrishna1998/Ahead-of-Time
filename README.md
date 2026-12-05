@@ -14,6 +14,15 @@ python -m infra.open_live --profile PROFILE
 
 The launcher needs the AWS CLI and the Session Manager plugin on PATH. It also accepts `--plugin-dir` and `--port`. The console polls every second. Closing the port forward disconnects the browser. Work continues on EC2 until the `sentinel-live` systemd service is stopped.
 
+**Predictions** opens with two forecasts. Each panel shows the source cutoff in UTC. The security and demand replays have independent clocks.
+
+| Operator question | Data and forecast |
+| --- | --- |
+| Which agent is at elevated risk of attempting an unauthorized action in the next 10 minutes? | The security panel ranks pseudonymous agents from the October 13 synthetic replay. The estimate is the chance of at least one audit-verified, policy-denied tool call. It uses denials already visible at the cutoff and requires ten minutes of heartbeat coverage. A denial can result from a mistake or an intentional attempt. |
+| Which model family could experience a surge over the next 24 hours? | Timestral-28M reads 504 closed hourly session counts per series. The dashboard compares its median and upper forecast with the 95th percentile of training-period demand for each series. The underlying data is historical AgentLogs session activity. |
+
+The security model learns separate rates for agents with and without a recent denial from the October 12 development replay. Its held-out evaluation counts overlapping agent-minute windows. On the bundled October 13 replay it flagged 42 of 52 positive windows following a previous observed denial, and 0 of 60 positive windows ahead of a first observed denial. Another 70 elevated windows had no denial in the following ten minutes. The dashboard exposes these limits beside the ranking. The replay clock and historical inspection both enforce the event and ingestion cutoffs.
+
 Watch **Agent coordination** for workers starting and handing verified results back to the coordinator. The analysts count actual source records. Verifiers independently check the counts and route batches containing denials or errors to human review. The workers cycle through the prepared bundle, so later passes revisit the same source records. Their assignments, tool calls, heartbeats and decisions carry current execution times.
 
 **Forecast** updates after each completed UTC minute. The EC2 deployment sends numeric observations to the private Timestral service and keeps missing history unknown. Cold starts initially have sparse context. In addition to flagged sessions, policy-alert rate and audit coverage, the live console forecasts review items and worker tool calls for the next 15 minutes. A local SQLite journal buffers delivery to ClickHouse. The `sentinel.live_records` table retains activity, observations and decisions for seven days. Verified model predictions are written to `sentinel.forecasts` with `source_table='live_records'`.
@@ -26,7 +35,7 @@ To run a separate offline console, first prepare `build/sentinel-dataset.zip` us
 python -m sentinel.live --port 8001
 ```
 
-To provision and update the live service on an existing Sentinel model stack, run the following with a prepared bundle and local bootstrap database configuration. The setup creates a writer scoped to the live journal and forecast tables. The release installer pulls its credential from Secrets Manager, installs a separate loopback service, and verifies its health.
+To provision and update the live service on an existing Sentinel model stack, run the following with a prepared bundle and local bootstrap database configuration. The live SQL login writes to the live journal and forecast tables and reads the AgentLogs columns needed for hourly counts. The release installer pulls its credential from Secrets Manager and verifies ClickHouse delivery, the agent ranking and all four 24-hour series before accepting the release.
 
 ```sh
 python -m infra.configure_live --profile PROFILE --region eu-west-3
@@ -35,8 +44,9 @@ python -m infra.deploy_live --profile PROFILE --region eu-west-3
 
 ## Sentinel Surge: forecast agent-demand surges and ask the agents
 
-Everything runs in the dashboard. Start it with Surge enabled (it reads the ClickHouse, Mistral and Langfuse keys from
-`.env`), then open http://127.0.0.1:8001/#surge.
+The EC2 dashboard reads aggregated public session counts from ClickHouse and computes Surge forecasts on the host's pinned Timestral installation. This read-only replay publishes its revisions and threshold alerts in memory. The risk question also works from the dashboard's chat input.
+
+For the full Surge discussion and approval workflow, start the dashboard with the original `--surge` option and configured ClickHouse, Mistral and Langfuse credentials, then open the Surge Forecast page.
 
 ```sh
 python -m sentinel.live --port 8001 --surge

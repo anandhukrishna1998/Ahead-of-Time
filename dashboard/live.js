@@ -21,7 +21,7 @@ let posting = false, online = false, paintedChart = null;
 let agentGraph = null;
 let chartExplorer = null;
 let currentView = "";
-const viewNames = {explorer:"Chart Explorer", agents:"Agent Map", activity:"Event Search", forecast:"Forecasts", review:"Review Queue", overview:"Overview", surge:"Surge Forecast"};
+const viewNames = {predictions:"Predictions", explorer:"Chart Explorer", agents:"Agent Map", activity:"Event Search", forecast:"Forecasts", review:"Review Queue", overview:"Overview", surge:"Surge Forecast"};
 const narrowScreen = window.matchMedia("(max-width: 760px)");
 const readLocal = (key, fallback) => {
   try { return JSON.parse(localStorage.getItem("sentinel." + key)) ?? fallback; }
@@ -427,7 +427,7 @@ function sidebarWidth(collapsed) {
 
 function showView() {
   const hash = location.hash.slice(1);
-  currentView = Object.hasOwn(viewNames, hash) ? hash : "explorer";
+  currentView = Object.hasOwn(viewNames, hash) ? hash : "predictions";
   for (const section of document.querySelectorAll("main > .view")) section.hidden = section.id !== currentView;
   for (const link of document.querySelectorAll("#sidebar-nav a.nav-link")) {
     if (link.hash === "#" + currentView) link.setAttribute("aria-current","page");

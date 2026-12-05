@@ -17,7 +17,10 @@ SOURCE_FILES = (
     "sentinel/__init__.py", "sentinel/live.py", "sentinel/live_agents.py",
     "sentinel/live_store.py", "sentinel/live_decisions.py", "sentinel/forecast.py",
     "sentinel/storage.py", "sentinel/model.py", "sentinel/timestral_contract.py",
+    "sentinel/agent_risk.py", "sentinel/local_timestral.py",
+    "sentinel/surge/__init__.py", "sentinel/surge/dashboard.py", "sentinel/surge/data.py",
     "dashboard/index.html", "dashboard/live.js", "dashboard/live.css", "dashboard/agent-graph.js", "dashboard/explorer.js",
+    "dashboard/risk.js", "dashboard/surge-widget.js", "dashboard/surge-widget.css",
     "infra/install_live.sh",
 )
 

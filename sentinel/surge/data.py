@@ -10,16 +10,13 @@ Surge threshold per series = 95th percentile of hourly sessions on the training 
 fixed before the replay starts.
 """
 import logging
+import math
 import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
-import numpy as np
-import torch
-
-from ..local_timestral import model
-from ..orchestrator.config import clickhouse
+from ..timestral_contract import MODEL, QUANTILES
 
 SERIES = ["all", "claude-sonnet", "claude-opus", "gpt"]
 FAMILIES = SERIES[1:]
@@ -70,9 +67,13 @@ def thresholds(db):
 class Stream:
     """Accelerated replay + hourly forecasts. Thread-safe read access through snapshot()/latest()."""
 
-    def __init__(self, on_hour, start=DEFAULT_START, seconds_per_hour=10.0):
-        self.db = clickhouse()
-        ensure_schema(self.db)
+    def __init__(self, on_hour, start=DEFAULT_START, seconds_per_hour=10.0, *, db=None, predictor=None):
+        if db is None:
+            from ..orchestrator.config import clickhouse
+            db = clickhouse()
+            ensure_schema(db)
+        self.db = db
+        self.predictor = predictor or local_quantiles
         self.run_id = "surge_" + uuid.uuid4().hex[:10]
         self.start, self.clock = start, start
         self.seconds_per_hour = seconds_per_hour
@@ -86,14 +87,17 @@ class Stream:
         self.actuals = {s: {} for s in SERIES}
         self.inference_ms = 0.0
         self._load_history()
+        self._load_sessions()
+        self.forecast(self.clock)          # first forecast before anyone reads the state
+
+    def _load_sessions(self):
         self.sessions = self.db.query(
             "SELECT session_id, created_at, model_family, is_failed, is_timed_out, error_category, premium_requests "
             "FROM agentlogs.sessions WHERE created_at >= {a:DateTime64(3)} AND created_at < {b:DateTime64(3)} "
-            "ORDER BY created_at", parameters={"a": start, "b": REPLAY_END}).result_rows
+            "ORDER BY created_at", parameters={"a": self.start, "b": REPLAY_END}).result_rows
         # clickhouse-connect treats naive datetimes as local time on insert: make every timestamp UTC-aware.
         self.sessions = [(r[0], r[1].replace(tzinfo=timezone.utc), *r[2:]) for r in self.sessions]
         self.cursor = 0
-        self.forecast(self.clock)          # first forecast before anyone reads the state
 
     def _load_history(self):
         rows = self.db.query(
@@ -104,17 +108,20 @@ class Stream:
                 self.actuals[s][ts.replace(tzinfo=timezone.utc)] = float(v)
 
     # ------------------------------------------------------------------ replay loop
-    def run(self):
+    def run(self, on_error=None):
         while not self.stopped.is_set() and self.clock < REPLAY_END:
             if self.paused.is_set():
-                time.sleep(0.2)
+                self.stopped.wait(0.2)
                 continue
-            time.sleep(self.seconds_per_hour * SLICE / HOUR)
+            if self.stopped.wait(self.seconds_per_hour * SLICE / HOUR):
+                break
             try:
                 self._step()
             except Exception:  # a ClickHouse or model hiccup must not end the replay silently
                 logging.exception("Surge replay step failed; retrying")
-                time.sleep(5)
+                if on_error:
+                    on_error()
+                self.stopped.wait(5)
 
     def _step(self):
         end = self.clock + SLICE
@@ -129,10 +136,12 @@ class Stream:
         with self.lock:
             self.cursor = cursor
             self.replayed += len(batch)
-            self.clock = end
         if end.minute == 0:
             self._read_closed_hour(end - HOUR)
             self.forecast(end)
+        with self.lock:
+            self.clock = end
+        if end.minute == 0:
             self.on_hour(end)
 
     def _read_closed_hour(self, hour):
@@ -148,21 +157,26 @@ class Stream:
     def forecast(self, origin):
         hours = [origin - HOUR * (CONTEXT_H - i) for i in range(CONTEXT_H)]
         with self.lock:
-            context = np.array([[self.actuals[s].get(h, np.nan) for h in hours] for s in SERIES], np.float32)
-        began = time.perf_counter()
-        with torch.inference_mode():
-            out = model().forecast(context, prediction_length=HORIZON_H)
-            q = torch.stack([out.quantile(x)[:, 0, :] for x in (0.1, 0.5, 0.9)], -1).cpu().numpy()
-        ms = (time.perf_counter() - began) * 1000
-        rows = [[self.run_id, origin, s, step + 1, origin + HOUR * step, *map(float, q[i, step]),
-                 self.threshold[s], "mistralai/Timestral-28M", ms]
+            context = [[self.actuals[s].get(h) for h in hours] for s in SERIES]
+        if any(all(v is None for v in values) for values in context):
+            raise ValueError("Missing session history for a surge series")
+        q, ms = self.predictor(context)
+        if (len(q) != len(SERIES) or any(len(series) != HORIZON_H for series in q)
+                or any(len(step) != 3 or not all(math.isfinite(x) for x in step)
+                       or not step[0] <= step[1] <= step[2] for series in q for step in series)
+                or not math.isfinite(ms) or ms < 0):
+            raise ValueError("Invalid surge forecast from Timestral")
+        self._store_forecast(origin, q, ms)
+        with self.lock:
+            self.forecasts[origin] = {s: [[round(x, 2) for x in step] for step in q[i]] for i, s in enumerate(SERIES)}
+            self.inference_ms = round(ms, 1)
+
+    def _store_forecast(self, origin, q, ms):
+        rows = [[self.run_id, origin, s, step + 1, origin + HOUR * step, *q[i][step], self.threshold[s], MODEL, ms]
                 for i, s in enumerate(SERIES) for step in range(HORIZON_H)]
         self.db.insert("agentlogs.live_forecasts", rows,
                        column_names=["run_id", "origin_ts", "series_id", "step", "target_ts", "q10", "q50", "q90",
                                      "threshold", "model_id", "inference_ms"])
-        with self.lock:
-            self.forecasts[origin] = {s: q[i].round(2).tolist() for i, s in enumerate(SERIES)}
-            self.inference_ms = round(ms, 1)
 
     # ------------------------------------------------------------------ read API (used by tools and UI)
     def latest(self):
@@ -170,15 +184,15 @@ class Stream:
             origin = max(self.forecasts)
             return origin, self.forecasts[origin]
 
-    def outlook(self, series=None):
-        origin, fc = self.latest()
+    def outlook(self, series=None, *, forecast=None):
+        origin, fc = forecast or self.latest()
         out = {}
         for s in ([series] if series else SERIES):
-            q = np.array(fc[s])
+            q = fc[s]
             thr = self.threshold[s]
-            peak = int(q[:, 2].argmax())
-            above_q90 = [(origin + HOUR * i).strftime("%a %d %H:00") for i in range(HORIZON_H) if q[i, 2] > thr]
-            above_q50 = [(origin + HOUR * i).strftime("%a %d %H:00") for i in range(HORIZON_H) if q[i, 1] > thr]
+            peak = max(range(HORIZON_H), key=lambda i: q[i][2])
+            above_q90 = [(origin + HOUR * i).strftime("%a %d %H:00") for i in range(HORIZON_H) if q[i][2] > thr]
+            above_q50 = [(origin + HOUR * i).strftime("%a %d %H:00") for i in range(HORIZON_H) if q[i][1] > thr]
             with self.lock:
                 last = self.actuals[s].get(origin - HOUR)
             out[s] = {"surge_threshold": round(thr, 1), "last_hour_actual": last,
@@ -207,8 +221,8 @@ class Stream:
             return [{"hour": (last - HOUR * (hours - i)).strftime("%a %d %H:00"),
                      "sessions": self.actuals[series].get(last - HOUR * (hours - i))} for i in range(hours)]
 
-    def chart(self, hours_back=24):
-        origin, fc = self.latest()
+    def chart(self, hours_back=24, *, forecast=None):
+        origin, fc = forecast or self.latest()
         with self.lock:
             series = {}
             for s in SERIES:
@@ -217,3 +231,24 @@ class Stream:
                 future = [[(origin + HOUR * i).isoformat(), *fc[s][i]] for i in range(HORIZON_H)]
                 series[s] = {"threshold": self.threshold[s], "past": past, "forecast": future}
             return {"clock": self.clock.isoformat(), "paused": self.paused.is_set(), "series": series}
+
+
+def local_quantiles(context, model_root=None):
+    import numpy as np
+    import torch
+    from ..local_timestral import model
+
+    values = np.asarray(context, dtype=np.float32)
+    began = time.perf_counter()
+    with torch.inference_mode():
+        out = model(model_root).forecast(values, prediction_length=HORIZON_H)
+        q = torch.stack([out.quantile(x)[:, 0, :] for x in QUANTILES], -1).cpu().numpy()
+    return q.tolist(), (time.perf_counter() - began) * 1000
+
+
+def next_alert(series_outlook, alerted, origin):
+    for series in ("claude-opus", "claude-sonnet", "gpt"):
+        last = alerted.get(series)
+        if series_outlook[series]["surge_possible"] and (last is None or origin - last >= 12 * HOUR):
+            return series
+    return None

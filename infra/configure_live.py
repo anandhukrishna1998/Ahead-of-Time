@@ -13,6 +13,10 @@ from sentinel.storage import SQL_DIR, connect_settings
 
 SECRET = "sentinel/live/clickhouse"
 OWNER = {"Key": "Application", "Value": "SentinelLive"}
+SURGE_READS = (
+    "SELECT(series_id, ts, sessions, split) ON agentlogs.forecast_input",
+    "SELECT(created_at, model_family) ON agentlogs.sessions",
+)
 
 
 def main():
@@ -50,8 +54,12 @@ def main():
         db.command(f"CREATE USER IF NOT EXISTS {username} IDENTIFIED WITH sha256_hash BY '{digest}'")
         for table in ("live_records", "forecasts"):
             db.command(f"GRANT SELECT, INSERT ON sentinel.{table} TO {username}")
+        for grant in SURGE_READS:
+            db.command(f"GRANT {grant} TO {username}")
     with connect_settings(conn) as client:
         for grant, expected in (("INSERT ON sentinel.live_records", 1), ("INSERT ON sentinel.forecasts", 1),
+                                *((grant, 1) for grant in SURGE_READS),
+                                ("SELECT(session_id) ON agentlogs.sessions", 0),
                                 ("SELECT ON sentinel_eval.eval_truth", 0), ("INSERT ON sentinel.agent_events", 0)):
             if client.query("CHECK GRANT " + grant).first_row[0] != expected:
                 raise RuntimeError("Unexpected live database privilege")

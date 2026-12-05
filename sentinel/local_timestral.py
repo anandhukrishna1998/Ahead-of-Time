@@ -18,10 +18,12 @@ from .timestral_contract import CHECKPOINT, HORIZONS, MAX_BATCH, QUANTILES, WEIG
 def model(model_root=None):
     from timestral import TimestralForecaster
 
-    from .orchestrator.config import TIMESTRAL_DIR
-
-    path = (model_root or TIMESTRAL_DIR) / CHECKPOINT
-    digest = hashlib.sha256((path / "model.safetensors").read_bytes()).hexdigest()
+    if model_root is None:
+        from .orchestrator.config import TIMESTRAL_DIR
+        model_root = TIMESTRAL_DIR
+    path = model_root / CHECKPOINT
+    with (path / "model.safetensors").open("rb") as weights:
+        digest = hashlib.file_digest(weights, "sha256").hexdigest()
     if digest != WEIGHTS_SHA256:
         raise RuntimeError("Timestral weights do not match the pinned checksum")
     forecaster = TimestralForecaster.from_pretrained(str(path), device="cpu", local_files_only=True)

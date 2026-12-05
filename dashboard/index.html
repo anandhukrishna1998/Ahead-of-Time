@@ -4,12 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>Chart Explorer · Sentinel</title>
+  <title>Predictions · Sentinel</title>
   <link rel="stylesheet" href="/live.css">
   <link rel="stylesheet" href="/surge-widget.css">
   <script defer src="/agent-graph.js"></script>
   <script defer src="/explorer.js"></script>
   <script defer src="/live.js"></script>
+  <script defer src="/risk.js"></script>
   <script defer src="/surge-widget.js"></script>
 </head>
 <body>
@@ -28,13 +29,14 @@
   <div id="app-shell" data-collapsed="false">
   <aside class="sidebar" id="sidebar" aria-label="Workspace navigation">
     <div class="sidebar-head">
-      <a class="brand" href="#explorer" aria-label="Sentinel Chart Explorer"><svg class="brand-mark" width="27" height="30" aria-hidden="true" viewBox="0 0 27 30" fill="currentColor"><path d="M1 4h3v22H1zm6 0h3v22H7zm6 0h3v22h-3zm6 0h3v22h-3zm6 9h2v5h-2z"/></svg><span class="brand-text">Sentinel</span></a>
+      <a class="brand" href="#predictions" aria-label="Sentinel Predictions"><svg class="brand-mark" width="27" height="30" aria-hidden="true" viewBox="0 0 27 30" fill="currentColor"><path d="M1 4h3v22H1zm6 0h3v22H7zm6 0h3v22h-3zm6 0h3v22h-3zm6 9h2v5h-2z"/></svg><span class="brand-text">Sentinel</span></a>
       <button class="icon-button" id="sidebar-toggle" title="Collapse navigation" aria-label="Collapse navigation" aria-expanded="true" aria-controls="sidebar-nav"><svg class="nav-icon" aria-hidden="true"><use href="#i-panel"/></svg></button>
     </div>
     <nav id="sidebar-nav" class="side-nav" aria-label="Main navigation">
+      <a class="nav-link" href="#predictions" title="Predictions" aria-current="page"><svg class="nav-icon" aria-hidden="true"><use href="#i-forecast"/></svg><span class="nav-label">Predictions</span></a>
       <a class="nav-link" href="#activity" title="Event Search"><svg class="nav-icon" aria-hidden="true"><use href="#i-search"/></svg><span class="nav-label">Event Search</span></a>
       <details class="saved-searches"><summary class="nav-link" title="Saved Searches"><svg class="nav-icon" aria-hidden="true"><use href="#i-save"/></svg><span class="nav-label">Saved Searches</span></summary><div id="saved-list" class="saved-list"></div></details>
-      <a class="nav-link" href="#explorer" title="Chart Explorer" aria-current="page"><svg class="nav-icon" aria-hidden="true"><use href="#i-chart"/></svg><span class="nav-label">Chart Explorer</span></a>
+      <a class="nav-link" href="#explorer" title="Chart Explorer"><svg class="nav-icon" aria-hidden="true"><use href="#i-chart"/></svg><span class="nav-label">Chart Explorer</span></a>
       <a class="nav-link" href="#agents" title="Agent Map"><svg class="nav-icon" aria-hidden="true"><use href="#i-map"/></svg><span class="nav-label">Agent Map</span></a>
       <a class="nav-link" href="#forecast" title="Forecasts"><svg class="nav-icon" aria-hidden="true"><use href="#i-forecast"/></svg><span class="nav-label">Forecasts</span></a>
       <a class="nav-link" href="#surge" title="Surge Forecast"><svg class="nav-icon" aria-hidden="true"><use href="#i-surge"/></svg><span class="nav-label">Surge Forecast</span></a>
@@ -47,12 +49,46 @@
   <div class="main-shell">
   <header class="topbar">
     <button class="icon-button mobile-menu" id="mobile-menu" title="Open navigation" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar"><svg class="nav-icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
-    <div class="breadcrumb"><span>Workspace</span><span aria-hidden="true">/</span><strong id="current-view">Chart Explorer</strong></div>
+    <div class="breadcrumb"><span>Workspace</span><span aria-hidden="true">/</span><strong id="current-view">Predictions</strong></div>
     <div class="topbar-meta"><time id="clock" title="Last update in UTC">—</time><small>UTC</small><span class="connection" id="connection" role="status"><i class="light"></i><span>Connecting</span></span></div>
   </header>
   <main class="main-content">
     <aside id="network-warning" class="notice" role="status" hidden></aside>
-    <section id="explorer" class="view" aria-label="Chart Explorer"><div id="chart-explorer"></div></section>
+    <section id="predictions" class="view" aria-labelledby="predictions-title">
+      <div class="view-heading"><h1 id="predictions-title">Predictions</h1></div>
+      <div class="prediction-grid">
+        <article class="panel prediction-card" aria-labelledby="risk-question">
+          <div class="prediction-cap"><span>Agent risk</span><span>10 min</span></div>
+          <h2 id="risk-question">Which agent is at elevated risk of attempting an unauthorized action in the next 10 minutes?</h2>
+          <div id="risk-summary"><p class="prediction-note">Loading agent telemetry…</p></div>
+          <p class="prediction-note risk-target">The estimate covers policy-denied tool calls. Intent requires human review.</p>
+          <details class="risk-inspect"><summary>Inspect a replay minute</summary>
+            <form id="risk-window"><label for="risk-minute">Cutoff · UTC<input id="risk-minute" type="datetime-local" step="60" required disabled></label>
+              <button type="submit" class="quiet" id="risk-pin" disabled>Inspect</button>
+            </form>
+            <button type="button" class="clear" id="risk-example" hidden>Inspect an archived warning</button>
+          </details>
+          <p class="prediction-foot" id="risk-clock">Synthetic security replay · waiting for the cutoff.</p>
+          <button type="button" class="quiet risk-follow" id="risk-follow" hidden>Follow current replay</button>
+        </article>
+        <article class="panel prediction-card" aria-labelledby="demand-title">
+          <div class="prediction-cap"><span>Session demand</span><span>24 h</span></div>
+          <div class="demand-heading"><h2 id="demand-title">Hourly session surge</h2><select id="demand-family" aria-label="Session surge model family" disabled><option value="all">All model families</option></select></div>
+          <div id="demand-summary"><p class="prediction-note">Loading the session forecast…</p></div>
+          <div class="prediction-foot"><span id="demand-clock">AgentLogs session replay</span><a href="#surge">Surge details ↗</a></div>
+        </article>
+      </div>
+      <section class="panel risk-ranking" aria-labelledby="ranking-title">
+        <div class="panel-head"><div><h2 id="ranking-title">Agent risk ranking</h2><p id="ranking-scope">Pseudonymous agents in the security telemetry replay</p></div></div>
+        <p id="ranking-empty" class="prediction-note">Loading the next 10-minute window…</p>
+        <div id="ranking-table" class="table-wrap" tabindex="0" role="region" aria-label="Ranked agents" hidden><table>
+          <thead><tr><th scope="col">Agent / workload</th><th scope="col">10-minute risk</th><th scope="col">Assessment</th><th scope="col">Telemetry evidence</th><th scope="col">Coverage</th></tr></thead>
+          <tbody id="risk-rows"></tbody>
+        </table></div>
+        <details class="risk-method"><summary>Data, method and validation</summary><div id="risk-method"><p>Waiting for the risk model.</p></div></details>
+      </section>
+    </section>
+    <section id="explorer" class="view" aria-label="Chart Explorer" hidden><div id="chart-explorer"></div></section>
     <section id="overview" class="view" aria-labelledby="overview-title" hidden>
     <div class="view-heading"><h1 id="overview-title">Overview</h1><p id="run-source">Connecting to the agent runtime…</p></div>
     <div class="metrics" aria-label="Runtime metrics">

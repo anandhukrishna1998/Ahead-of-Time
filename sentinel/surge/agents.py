@@ -26,7 +26,7 @@ from ..orchestrator.config import MISTRAL_MODEL, clickhouse
 from ..orchestrator.graph import answer_text, chat
 from ..orchestrator.tools import SerialClient
 from ..orchestrator.tracing import CostTrackingHandler, langfuse
-from .data import SERIES
+from .data import SERIES, next_alert
 
 AGENTS = {
     "operator": ("You (operator)", "worker", None),
@@ -285,19 +285,17 @@ class SurgeAgents:
     def on_hour(self, origin):
         """Called by the stream after every forecast: raise an autonomous alert on a new q90 crossing."""
         outlook = self.stream.outlook()
-        for s in ("claude-opus", "claude-sonnet", "gpt"):
+        s = next_alert(outlook["series"], self.alerted, origin)
+        if s:
             o = outlook["series"][s]
-            last = self.alerted.get(s)
-            if o["surge_possible"] and (last is None or (origin - last).total_seconds() >= 12 * 3600):
-                self.alerted[s] = origin
-                self.bus.emit("alert", "stream_replayer",
-                              f"Surge alert: {s} q90 crosses {o['surge_threshold']} sessions/h at "
-                              f"{', '.join(o['hours_above_threshold_at_q90'][:3])} (peak q50 {o['peak_q10_q50_q90'][1]}, "
-                              f"q90 {o['peak_q10_q50_q90'][2]})", to="orchestrator", series=s)
-                self.ask(f"Automatic surge alert from the stream: the Timestral q90 for {s} crosses the surge threshold "
-                         f"in the next 24 hours. Investigate with your agents and propose the least disruptive "
-                         f"prescription for {s}.", kind="alert")
-                return
+            self.alerted[s] = origin
+            self.bus.emit("alert", "stream_replayer",
+                          f"Surge alert: {s} q90 crosses {o['surge_threshold']} sessions/h at "
+                          f"{', '.join(o['hours_above_threshold_at_q90'][:3])} (peak q50 {o['peak_q10_q50_q90'][1]}, "
+                          f"q90 {o['peak_q10_q50_q90'][2]})", to="orchestrator", series=s)
+            self.ask(f"Automatic surge alert from the stream: the Timestral q90 for {s} crosses the surge threshold "
+                     f"in the next 24 hours. Investigate with your agents and propose the least disruptive "
+                     f"prescription for {s}.", kind="alert")
 
     def worker(self, pause_stream):
         while True:

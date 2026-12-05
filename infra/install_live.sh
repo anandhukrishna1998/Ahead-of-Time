@@ -26,7 +26,7 @@ if ! "$py" -c 'from importlib.metadata import version; import clickhouse_connect
     python3.11 -m venv "$venv"
     PIP_DISABLE_PIP_VERSION_CHECK=1 "$py" -m pip install --retries 3 --timeout 20 --no-cache-dir 'clickhouse-connect==1.14.0'
 fi
-PYTHONDONTWRITEBYTECODE=1 "$py" -c 'from sentinel.live import LiveConsole; from sentinel.forecast import predict'
+PYTHONDONTWRITEBYTECODE=1 "$py" -c 'from sentinel.live import LiveConsole; from sentinel.agent_risk import AgentRisk; from sentinel.forecast import predict; from sentinel.surge.dashboard import DashboardSurge'
 
 umask 077
 scratch=$(mktemp -d "$base/.install.XXXXXX")
@@ -91,8 +91,10 @@ After=network-online.target
 User=sentinel-live
 Group=sentinel-live
 WorkingDirectory=/opt/sentinel-live/current
-ExecStart=/opt/sentinel-live/venv/bin/python -m sentinel.live --port 8765 --bundle /opt/sentinel-live/current/build/sentinel-dataset.zip --journal /var/lib/sentinel-live/live.sqlite3 --clickhouse-config /etc/sentinel-live/clickhouse.json --timestral-endpoint /opt/sentinel-timestral/endpoint.json
+ExecStart=/opt/sentinel-live/venv/bin/python -m sentinel.live --port 8765 --bundle /opt/sentinel-live/current/build/sentinel-dataset.zip --journal /var/lib/sentinel-live/live.sqlite3 --clickhouse-config /etc/sentinel-live/clickhouse.json --timestral-endpoint /opt/sentinel-timestral/endpoint.json --surge-model-python /opt/sentinel-timestral/venv/bin/python --surge-model-root /opt/sentinel-timestral/models
 Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=HF_HUB_OFFLINE=1
+Environment=HF_HUB_DISABLE_TELEMETRY=1
 Restart=on-failure
 RestartSec=4
 TimeoutStopSec=85
@@ -125,15 +127,20 @@ deadline = time.monotonic() + int(sys.argv[1])
 while time.monotonic() < deadline:
     try:
         health, state = get("health"), get("api/state")
+        risk, surge = get("api/agent-risk"), get("api/surge")
         if (health["service"] == "sentinel-live" and health["run_id"] == state["run_id"]
                 and state["storage"]["status"] == "connected"
+                and risk.get("status") == "ready" and risk.get("agents")
+                and surge.get("status") == "ready"
+                and all(len(surge.get("series", {}).get(s, {}).get("forecast", [])) == 24
+                        for s in ("all", "claude-sonnet", "claude-opus", "gpt"))
                 and any(e["type"] == "tool_call" for e in state["events"])):
             break
     except (OSError, ValueError, KeyError):
         pass
     time.sleep(2)
 else:
-    raise SystemExit("Live agent activity and ClickHouse delivery did not become ready")
+    raise SystemExit("Live workers, storage, ten-minute agent risk or 24-hour Surge did not become ready")
 PY
 }
 
@@ -151,6 +158,6 @@ mv -Tf "$new_unit" "$unit"
 mv -Tf "$scratch/release-link" "$base/current"
 systemctl daemon-reload
 systemctl restart "$service"
-ready 110
+ready 180
 systemctl enable "$service"
 echo "Sentinel live agent and ClickHouse health checks passed."
