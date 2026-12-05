@@ -15,6 +15,10 @@ BATCH_SIZE = 5000
 
 def connect(config_path):
     settings = json.loads(config_path.read_text(encoding="utf-8-sig"))
+    return connect_settings(settings)
+
+
+def connect_settings(settings):
     if not all(settings.get(key) for key in ("host", "username", "password")):
         raise ValueError("The local ClickHouse connection needs host, username and password")
     return clickhouse_connect.get_client(

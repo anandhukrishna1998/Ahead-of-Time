@@ -1,0 +1,4 @@
+boto3[crt]==1.44.19
+langchain-mistralai==1.2.0
+langfuse==5.3.0
+python-dotenv==1.2.4

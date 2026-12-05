@@ -76,3 +76,23 @@ python infra/run_dataset.py --region eu-west-3
 ```
 
 Run the normalization test with `python -m unittest tests.test_data`. After preparing a bundle, `python -m tests.verify_bundle --config clickhouse.local.json` verifies row counts, repeat imports, missing coverage and late arrivals against the configured database. The test writes the dataset to the two Sentinel namespaces.
+
+## Mistral and Langfuse on AWS
+
+The services task reads five closed minutes from a published synthetic replay. LangChain sends the per-workload counts and coverage measurements to Mistral Large 4. The worker checks the structured finding against the cited workload and reads back the query and generation observations from Langfuse. Its output includes the model, token counts, evidence cutoff and trace link.
+
+Place `MISTRAL_API_KEY`, `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` in the local `key.env` file. To configure AWS, run the following from the repository root with an authenticated AWS profile.
+
+```sh
+python -m pip install -r requirements.txt -r requirements-services.txt
+python -m infra.configure_services --region eu-west-3 --profile YOUR_PROFILE
+```
+
+The setup command stores the API credentials in the encrypted `sentinel/integrations` secret and creates a dedicated ClickHouse reader. It checks the reader's access to operational telemetry and its restrictions on inserts and evaluation data. The bootstrap SQL password stays in the local connection file. Re-running setup updates the provider keys for subsequent tasks.
+
+Pass the secret ARN printed by setup to the stack and launch the worker.
+
+```sh
+aws cloudformation deploy --stack-name sentinel-ingestion --template-file infra/ingestion.yml --capabilities CAPABILITY_IAM --parameter-overrides VpcId=YOUR_VPC PublicSubnet=YOUR_PUBLIC_SUBNET IntegrationSecretArn=YOUR_SECRET_ARN --region eu-west-3 --profile YOUR_PROFILE
+python infra/run_dataset.py --job services --region eu-west-3 --profile YOUR_PROFILE
+```

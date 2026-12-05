@@ -15,6 +15,7 @@ def main():
     parser.add_argument("--region", required=True)
     parser.add_argument("--profile")
     parser.add_argument("--stack", default="sentinel-ingestion")
+    parser.add_argument("--job", choices=("dataset", "services"), default="dataset")
     args = parser.parse_args()
     options = ["--region", args.region, "--no-cli-pager", "--output", "json"]
     if args.profile:
@@ -34,10 +35,11 @@ def main():
         aws("s3", "cp", str(archive), f"s3://{bucket}/source/{revision}.zip", "--only-show-errors")
     network = {"awsvpcConfiguration": {"subnets": [outputs["Subnet"]],
                "securityGroups": [outputs["SecurityGroup"]], "assignPublicIp": "ENABLED"}}
-    overrides = {"containerOverrides": [{"name": "dataset",
+    overrides = {"containerOverrides": [{"name": args.job,
                   "environment": [{"name": "SOURCE_VERSION", "value": revision}]}]}
     cluster = outputs["TaskCluster"]
-    run = aws("ecs", "run-task", "--cluster", cluster, "--task-definition", outputs["TaskDefinition"],
+    definition = "ServicesTaskDefinition" if args.job == "services" else "TaskDefinition"
+    run = aws("ecs", "run-task", "--cluster", cluster, "--task-definition", outputs[definition],
               "--launch-type", "FARGATE", "--network-configuration", json.dumps(network),
               "--overrides", json.dumps(overrides))
     if run["failures"] or not run["tasks"]:
@@ -57,6 +59,17 @@ def main():
     container = current["containers"][0]
     if container.get("exitCode") != 0:
         raise RuntimeError(f"{current.get('stoppedReason')}. {container.get('reason') or 'See the ECS task log.'}")
+    if args.job == "services":
+        stream = "task/services/" + task.rsplit("/", 1)[-1]
+        for _ in range(6):
+            logs = aws("logs", "filter-log-events", "--log-group-name", "/ecs/" + args.stack,
+                       "--log-stream-names", stream, "--filter-pattern", '"SENTINEL_RESULT"')
+            for entry in logs["events"]:
+                if entry["message"].startswith("SENTINEL_RESULT "):
+                    print(entry["message"])
+                    return
+            time.sleep(2)
+        raise RuntimeError("The task completed but its result was unavailable in the task log")
     key = f"datasets/{revision}/sentinel-dataset.zip"
     result = aws("s3api", "head-object", "--bucket", bucket, "--key", key)
     print(f"s3://{bucket}/{key} ({result['ContentLength']} bytes)")
