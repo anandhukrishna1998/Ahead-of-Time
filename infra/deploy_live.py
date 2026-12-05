@@ -17,7 +17,8 @@ SOURCE_FILES = (
     "sentinel/__init__.py", "sentinel/live.py", "sentinel/live_agents.py",
     "sentinel/live_store.py", "sentinel/live_decisions.py", "sentinel/forecast.py",
     "sentinel/storage.py", "sentinel/model.py", "sentinel/timestral_contract.py",
-    "dashboard/index.html", "dashboard/live.js", "dashboard/live.css", "infra/install_live.sh",
+    "dashboard/index.html", "dashboard/live.js", "dashboard/live.css", "dashboard/agent-graph.js",
+    "infra/install_live.sh",
 )
 
 

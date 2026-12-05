@@ -207,7 +207,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/health":
             return self.reply(200, {"service": "sentinel-live", "run_id": self.server.console.run_id})
         assets = {"/": ("index.html", "text/html; charset=utf-8"), "/index.html": ("index.html", "text/html; charset=utf-8"),
-                  "/live.js": ("live.js", "text/javascript; charset=utf-8"), "/live.css": ("live.css", "text/css; charset=utf-8")}
+                  "/live.js": ("live.js", "text/javascript; charset=utf-8"), "/live.css": ("live.css", "text/css; charset=utf-8"),
+                  "/agent-graph.js": ("agent-graph.js", "text/javascript; charset=utf-8")}
         if path not in assets:
             return self.reply(404, {"error": "Unknown route."})
         name, mime = assets[path]

@@ -18,6 +18,7 @@ function element(tag, className = "", content) {
 
 let snapshot, selectedAgent = "", userWorkload = "", frozenEvents = null;
 let posting = false, online = false, paintedChart = null;
+let agentGraph = null;
 const finishedStates = new Set(["stopped", "completed", "done", "failed", "error", "finished", "offline"]);
 const isActive = agent => !finishedStates.has(String(agent.status).toLowerCase());
 const activityGroups = {
@@ -38,9 +39,23 @@ function renderAgents(s) {
   const live = agents.filter(isActive);
   text("active-count", numberFormat.format(live.length));
   text("agent-count", live.length + " active");
+  const handoff = s.events.find(e => (e.type === "task_assigned" || e.type === "agent_message") && e.data?.to &&
+    (!selectedAgent || e.agent_id === selectedAgent || e.data.to === selectedAgent));
+  byId("graph-handoff").hidden = !handoff;
+  if (handoff) {
+    const name = id => agents.find(a => a.id === id)?.name || id;
+    const kind = handoff.type === "task_assigned" ? "Assignment" : "Message";
+    text("graph-handoff", kind + " · " + name(handoff.agent_id) + " → " + name(handoff.data.to) + " · " + time(handoff.ts) + " UTC");
+  }
+  byId("graph-selection").hidden = !selectedAgent;
+  if (selectedAgent) {
+    const agent = agents.find(a => a.id === selectedAgent);
+    text("graph-selection", ["Following " + (agent?.name || selectedAgent), agent?.status, agent?.message].filter(Boolean).join(" · "));
+  }
+  if (byId("agent-map").hidden) return;
   const latest = [...agents].sort((a,b) => Number(isActive(b))-Number(isActive(a)) || Date.parse(b.updated_at)-Date.parse(a.updated_at));
   const roots = latest.filter(a => !a.parent_id);
-  const visible = latest.filter(a => a.parent_id).slice(0,7);
+  const visible = latest.filter(a => a.parent_id);
   const allById = new Map(agents.map(a => [a.id,a]));
   const visibleById = new Map(roots.map(a => [a.id,a]));
   for (const worker of visible) {
@@ -181,6 +196,11 @@ function drawChart() {
     canvas.width = Math.round(w*scale); canvas.height = Math.round(h*scale);
   }
   const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    byId("chart-empty").hidden = false;
+    text("chart-empty", "See the minute summaries below for measurements.");
+    return;
+  }
   ctx.setTransform(scale,0,0,scale,0,0); ctx.clearRect(0,0,w,h);
   if (!hasData) return;
   const values = [...history,...projected].filter(p => Number.isFinite(p.x));
@@ -255,6 +275,11 @@ function render(s) {
     text("pause-feed","Pause"); byId("decision-feedback").hidden = true;
   }
   snapshot = s;
+  if (selectedAgent && !s.agents.some(a => a.id === selectedAgent) &&
+      !(frozenEvents || s.events).some(e => e.agent_id === selectedAgent || e.data?.to === selectedAgent)) {
+    selectedAgent = "";
+  }
+  if (agentGraph) agentGraph.update(s, selectedAgent);
   text("run-source",s.source || "Live agent runtime");
   text("clock",time(s.now));
   text("event-count",s.events.length ? time(s.events[0].ts) : "—");
@@ -271,6 +296,7 @@ function connection(available) {
   byId("connection").lastElementChild.textContent = online ? "Connected" : "Offline";
   byId("network-warning").hidden = online;
   if (!online) {
+    agentGraph?.disconnect();
     text("network-warning",snapshot ? "Connection interrupted. Showing the last received update. Reconnecting…" : "The live runtime is unavailable. Reconnecting…");
     byId("decision-controls").querySelectorAll("button").forEach(b => b.disabled = true);
   }
@@ -299,17 +325,40 @@ async function poll() {
   window.setTimeout(poll,document.hidden ? 4000 : 1000);
 }
 
+function selectAgent(id) {
+  selectedAgent = id;
+  agentGraph?.select(id);
+  if (snapshot) renderAgents(snapshot);
+  renderEvents();
+}
+
+function showAgentView(graphVisible) {
+  byId("graph-panel").hidden = !graphVisible;
+  byId("agent-map").hidden = graphVisible;
+  byId("graph-view").setAttribute("aria-pressed", String(graphVisible));
+  byId("list-view").setAttribute("aria-pressed", String(!graphVisible));
+  if (snapshot) renderAgents(snapshot);
+}
+
+try {
+  if (window.AgentGraph) agentGraph = new window.AgentGraph(byId("agent-graph"), {onSelect: selectAgent});
+} catch (error) {
+  console.warn("The 3D agent view could not initialize.", error);
+}
+byId("graph-view").disabled = !agentGraph;
+if (!agentGraph) byId("graph-view").title = "3D rendering is unavailable in this browser";
+showAgentView(Boolean(agentGraph));
+byId("graph-view").addEventListener("click", () => showAgentView(true));
+byId("list-view").addEventListener("click", () => showAgentView(false));
+byId("graph-in").addEventListener("click", () => agentGraph?.zoomBy(1.2));
+byId("graph-out").addEventListener("click", () => agentGraph?.zoomBy(1 / 1.2));
+byId("graph-reset").addEventListener("click", () => agentGraph?.reset());
 byId("agent-map").addEventListener("click",event => {
   const button = event.target.closest("button[data-agent]");
   if (!button || !snapshot) return;
-  selectedAgent = selectedAgent === button.dataset.agent ? "" : button.dataset.agent;
-  renderAgents(snapshot); renderEvents();
+  selectAgent(selectedAgent === button.dataset.agent ? "" : button.dataset.agent);
 });
-byId("clear-agent").addEventListener("click",() => {
-  selectedAgent = "";
-  if (snapshot) renderAgents(snapshot);
-  renderEvents();
-});
+byId("clear-agent").addEventListener("click",() => selectAgent(""));
 byId("pause-feed").addEventListener("click",() => {
   frozenEvents = frozenEvents ? null : (snapshot?.events || []).slice();
   byId("pause-feed").setAttribute("aria-pressed",String(Boolean(frozenEvents)));

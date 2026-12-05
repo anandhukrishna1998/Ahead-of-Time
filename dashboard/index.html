@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light">
   <title>Sentinel · Live operations</title>
   <link rel="stylesheet" href="/live.css">
+  <script defer src="/agent-graph.js"></script>
   <script defer src="/live.js"></script>
 </head>
 <body>
@@ -31,8 +32,30 @@
 
     <div class="workspace" id="agents">
       <section class="panel agent-panel" aria-labelledby="agents-title">
-        <div class="panel-head"><div><h2 id="agents-title">Agent coordination</h2><p>Workers, assignments and handoffs</p></div><span class="count dark" id="agent-count">—</span></div>
+        <div class="panel-head"><div><h2 id="agents-title">Agent coordination</h2><p id="agent-count">Waiting for agents</p></div>
+          <div class="view-switch" role="group" aria-label="Agent view">
+            <button type="button" id="graph-view" aria-controls="graph-panel" aria-pressed="false">3D graph</button>
+            <button type="button" id="list-view" aria-controls="agent-map" aria-pressed="true">List</button>
+          </div>
+        </div>
+        <div id="graph-panel" hidden>
+          <div class="graph-stage">
+            <canvas id="agent-graph" tabindex="0" aria-label="Interactive 3D agent network" aria-describedby="graph-help graph-keys">Choose List to explore the agents as text.</canvas>
+            <div class="graph-tools" role="group" aria-label="Graph camera">
+              <button type="button" id="graph-out" aria-label="Zoom out" title="Zoom out">−</button>
+              <button type="button" id="graph-in" aria-label="Zoom in" title="Zoom in">+</button>
+              <button type="button" id="graph-reset" title="Reset camera">Reset view</button>
+            </div>
+          </div>
+          <div class="graph-caption">
+            <div class="graph-legend" aria-label="Agent roles"><span class="coordinator">Coordinator</span><span class="analyst">Analyst</span><span class="verifier">Verifier</span></div>
+            <p id="graph-handoff" class="graph-handoff" hidden></p>
+            <p id="graph-help">Drag to rotate. Select an agent to follow its activity. Pulses carry assignments and messages. Dimmed agents have finished.</p>
+            <details class="graph-keys"><summary>Keyboard controls</summary><p id="graph-keys">Use the arrow keys to rotate, + and − to zoom, and Home to reset. Use [ and ] to focus an agent, Enter to select it, and Escape to clear.</p></details>
+          </div>
+        </div>
         <div id="agent-map" class="agent-map"><p class="dark-empty">Waiting for the first agent.</p></div>
+        <p id="graph-selection" class="graph-selection" hidden></p>
       </section>
       <section class="panel activity" aria-labelledby="activity-title">
         <div class="panel-head"><div><h2 id="activity-title">Activity stream</h2><p id="stream-scope">Events from the running agents</p></div>
