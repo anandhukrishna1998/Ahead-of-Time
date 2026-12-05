@@ -1,0 +1,12 @@
+---
+description: Keep Timestral pins and quantile contract intact
+globs: sentinel/timestral_contract.py,sentinel/forecast.py,sentinel/timestral_server.py,infra/timestral.yml,infra/install_timestral.sh
+alwaysApply: false
+---
+
+# Timestral contract
+
+- Model, checkpoint, runtime, weight hash, quantiles, horizons, and context bounds live only in `sentinel/timestral_contract.py` unless intentionally versioned.
+- Client must reject non-private HTTPS endpoints and mismatched model/quantile payloads (`sentinel/forecast.py`).
+- Do not substitute invented forecasts when the EC2 service is down; fail closed and report the error.
+- Horizons: `flagged_sessions` 30; `policy_alert_rate` / `audit_coverage` 15. Context 60–180 minutes.

@@ -3,9 +3,17 @@
 .env.*
 *.env
 !.env.example
+key.env
 .venv/
 __pycache__/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 build/
 *.pem
 *.key
+*.pt
+*.safetensors
+.DS_Store
+backtest_results.json
+sentinel.egg-info/

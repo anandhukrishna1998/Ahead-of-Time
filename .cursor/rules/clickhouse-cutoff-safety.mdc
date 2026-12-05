@@ -1,0 +1,13 @@
+---
+description: Cutoff-safe ClickHouse feature and forecast queries
+globs: sentinel/sql/**/*.sql,sentinel/storage.py,sentinel/forecast.py
+alwaysApply: false
+---
+
+# ClickHouse cutoff safety
+
+- Feature queries must use timezone-aware whole-minute cutoffs.
+- Enforce both `event_ts < cutoff` and `ingested_at <= cutoff` (see `features_1m.sql`).
+- Never leak future labels from `sentinel_eval` into online feature or investigation paths.
+- Forecast inserts must match `sentinel/sql/forecasts.sql` column contract and verify row counts after write.
+- Prefer parameterized queries; do not let an LLM emit free-form SQL.

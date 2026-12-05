@@ -2,6 +2,8 @@
 
 Sentinel prepares defensive telemetry for forecasting security-review demand across agent sessions. This first milestone builds a reproducible dataset, loads it into ClickHouse and exposes one-minute features for replay.
 
+For AI coding agents and the engineering contract, see [AGENTS.md](AGENTS.md). Local setup detail: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
 ## Run the importer
 
 Use Python 3.12 or 3.13 from the repository root.
