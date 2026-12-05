@@ -62,28 +62,24 @@ Open the [local Surge Forecast page](http://127.0.0.1:8001/#surge).
 
 | In the dashboard | What you see |
 | --- | --- |
-| **Surge Forecast** (sidebar) | Hourly session counts for all families, Claude Sonnet, Claude Opus and GPT. The summary and alerts use the next 24 hours. Expand a chart to explore up to seven days of observations and 48 hours of forecasts, with a median, a q10–q90 band and the surge threshold. |
-| **Ask the agents** (top bar, every page) | Chat with the orchestrator, or write `@forecaster` / `@analyst` to ask one agent directly. Hand-offs between agents and their answers appear as they happen. When a q90 forecast crosses the threshold, the agents investigate on their own and post an alert. |
-| **Prescriptions** (Surge Forecast) | The action the agents propose for the peak (for example raise quota headroom or reroute overflow), with q50 and q90. A validator checks the numbers against the live forecast; nothing applies until you click **Approve**. |
+| **Surge Forecast** (sidebar) | See the next 24 hours of demand and which forecasts cross the surge threshold. Expand a chart for 48 hours of forecasts with a median and a q10–q90 band. |
+| **Backtest validation** (Surge Forecast) | Compare Timestral with simple baselines at 24 and 48 hours. GPT was the only family to cross its threshold in the September 2026 holdout. |
+| **Ask the agents** (top bar) | Start a conversation with the orchestrator, or use `@forecaster` or `@analyst` to ask an agent directly. Forecast crossings appear on the dashboard cards. |
+| **Prescriptions** (Surge Forecast) | Ask what to do about a surge to request a proposal. A validator checks the forecast numbers. Approve or reject to record a decision for the replay. |
 | **Agent Map** (sidebar) | The six Surge agents and their messages: orchestrator, forecaster and impact analyst (Mistral Large 4), plus the stream replayer, validator and approval gate. |
 
-How it works: the real AgentLogs sessions of September 2026 replay into `agentlogs.live_sessions` (one simulated hour
-every 10 s); the materialized view `agentlogs.live_hourly_mv` keeps hourly counts; each closed hour Timestral-28M
-writes a 48 h forecast to `agentlogs.live_forecasts`. A surge is an hour above the 95th percentile of the training
-history. On real data Timestral catches 95% of surge hours 1–6 h ahead with about 30% typical error, against 34% for
-the best naive rule (`python -m sentinel.experiments.covariate_backtest targets`). The replay pauses while the agents
-deliberate. Each conversation has one Langfuse trace with Mistral generation and tool observations. ClickHouse stores proposals and decisions in `sentinel.agent_outputs`.
+Timestral-28M updates after each replayed hour. Each family’s surge threshold is the 95th percentile of its training-period hourly demand. The local replay pauses while agents deliberate, and ClickHouse stores proposals and decisions in `sentinel.agent_outputs`.
 
 ### Verify Langfuse scores locally
 
-In **Ask the agents**, send `@forecaster What is the current GPT forecast peak?` and find the new `surge-chat` trace in your configured Langfuse project. When the replay detects a q90 threshold crossing, check the `surge-alert` trace. If a demo prescription is awaiting approval, choose **Reject** to verify that `human_approval` records `rejected` on its originating trace.
+In **Ask the agents**, send `@forecaster What is the current GPT forecast peak?` and open the new `surge-chat` trace in Langfuse. If you request a proposal and it awaits approval, choose **Reject** to test the `human_approval` score.
 
 | Trace | Scores |
 | --- | --- |
-| `surge-chat` and `surge-alert` | `run_cost_usd`, `latency_s`, `surge_alert_fired` (`false` for chat and `true` for automatic alerts) |
+| `surge-chat` | `run_cost_usd`, `latency_s` |
 | Surge final answer | `forecast_answer_grounding` checks the quoted model family, peak hour, q50, q90, threshold and surge classification against outlook results from the same turn |
 | Surge tool observation | `tool_call_outcome` records `success`, `invalid_input`, `execution_error` or `rejected` on the individual tool observation |
-| Surge prescription validation | `validation_passed`, `evidence_grounded` on the chat or alert that submitted the prescription |
+| Surge prescription validation | `validation_passed`, `evidence_grounded` on the chat that submitted the prescription |
 | `sentinel-run` (batch orchestrator) | `validation_passed`, `evidence_grounded`, `run_cost_usd`, `latency_s` |
 | Surge or batch operator decision | `human_approval` (`approved` or `rejected`) on the originating trace |
 
