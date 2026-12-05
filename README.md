@@ -9,8 +9,8 @@ For AI coding agents and the engineering contract, see [AGENTS.md](AGENTS.md). L
 Use Python 3.12 or 3.13 from the repository root.
 
 ```sh
-python -m pip install -r requirements.txt
-python -m sentinel prepare
+uv sync
+uv run python -m sentinel prepare
 ```
 
 In the service's **Connect → Python** panel, copy the HTTPS connection details into a local file named `clickhouse.local.json`. Git ignores this file. The importer uses the SQL user's credentials over verified TLS. [ClickHouse Python connection guide](https://clickhouse.com/docs/integrations/language-clients/python/index)
@@ -86,8 +86,8 @@ The services task verifies its database login with `SELECT 1`. LangChain sends a
 Place `MISTRAL_API_KEY`, `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` in the local `key.env` file. To configure AWS, run the following from the repository root with an authenticated AWS profile.
 
 ```sh
-python -m pip install -r requirements.txt -r requirements-services.txt
-python -m infra.configure_services --region eu-west-3 --profile YOUR_PROFILE
+uv sync --extra services
+uv run python -m infra.configure_services --region eu-west-3 --profile YOUR_PROFILE
 ```
 
 The setup command stores the API credentials in the encrypted `sentinel/integrations` secret and creates a dedicated ClickHouse reader. It checks the reader's access to operational telemetry and its restrictions on inserts and evaluation data. The bootstrap SQL password stays in the local connection file. Re-running setup updates the provider keys for subsequent tasks.

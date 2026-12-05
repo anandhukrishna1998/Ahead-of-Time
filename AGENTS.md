@@ -42,24 +42,26 @@ docs/               Architecture, development, cloud, delivery, release
 From repo root, Python 3.12+, with deps installed:
 
 ```sh
-python -m pip install -r requirements.txt
+uv sync
 python -m unittest tests.test_data tests.test_forecast
-python -m sentinel prepare
-python -m sentinel check --config clickhouse.local.json
-python -m sentinel load --config clickhouse.local.json
-python -m sentinel features --dataset DATASET_ID --scenario SCENARIO_ID --cutoff 2026-10-12T11:30:00+00:00 --minutes 120
+uv run python -m sentinel prepare
+uv run python -m sentinel check --config clickhouse.local.json
+uv run python -m sentinel load --config clickhouse.local.json
+uv run python -m sentinel features --dataset DATASET_ID --scenario SCENARIO_ID --cutoff 2026-10-12T11:30:00+00:00 --minutes 120
 ```
 
 AWS (needs profile + stack params; region documented as `eu-west-3` in README):
 
 ```sh
-python -m pip install -r requirements.txt -r requirements-services.txt
-python infra/run_dataset.py --job dataset|services|forecast --region eu-west-3 --profile PROFILE
+uv sync --extra services
+uv run python infra/run_dataset.py --job dataset|services|forecast --region eu-west-3 --profile PROFILE
 ```
+
+Optional Timestral EC2 runtime: `uv sync --extra timestral`.
 
 No repo-local lint/typecheck/CI workflow exists today. Do not invent `ruff`/`pytest` commands until they are added to manifests.
 
-**Coding-agent sandbox:** Prefer running installs/tests inside `.venv`. Do not mount host SSH keys or cloud credential files into any future container. There is no project compose/devcontainer yet — treat host AWS profiles and `clickhouse.local.json` as sensitive.
+**Coding-agent sandbox:** Prefer `uv sync` / `.venv`. Do not mount host SSH keys or cloud credential files into any future container. There is no project compose/devcontainer yet — treat host AWS profiles and `clickhouse.local.json` as sensitive.
 
 ## Engineering & security invariants
 

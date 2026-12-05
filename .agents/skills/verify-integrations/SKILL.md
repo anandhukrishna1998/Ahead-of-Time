@@ -12,10 +12,10 @@ Rotating Mistral/Langfuse keys or confirming the services worker still passes.
 ## Steps
 
 ```sh
-python -m pip install -r requirements.txt -r requirements-services.txt
-python -m infra.configure_services --region eu-west-3 --profile PROFILE
+uv sync --extra services
+uv run python -m infra.configure_services --region eu-west-3 --profile PROFILE
 # Redeploy stack with IntegrationSecretArn if needed, then:
-python infra/run_dataset.py --job services --region eu-west-3 --profile PROFILE
+uv run python infra/run_dataset.py --job services --region eu-west-3 --profile PROFILE
 ```
 
 Local unit path (no AWS): there is no full local substitute for the Fargate secrets path. Use `python -m unittest` for dataset/forecast units only.

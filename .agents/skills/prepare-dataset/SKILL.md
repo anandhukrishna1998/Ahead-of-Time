@@ -12,11 +12,11 @@ Changing `agentlogs.py`, `replay.py`, `bundle.py`, or schema, or refreshing Clic
 ## Steps
 
 ```sh
-python -m pip install -r requirements.txt
+uv sync
 python -m unittest tests.test_data
-python -m sentinel prepare
-python -m sentinel check --config clickhouse.local.json
-python -m sentinel load --config clickhouse.local.json
+uv run python -m sentinel prepare
+uv run python -m sentinel check --config clickhouse.local.json
+uv run python -m sentinel load --config clickhouse.local.json
 ```
 
 ## Failure cases

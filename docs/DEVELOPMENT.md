@@ -9,9 +9,9 @@
 ## Local setup
 
 ```sh
-python -m venv .venv
+uv sync
 source .venv/bin/activate
-python -m pip install -r requirements.txt
+# or: uv run python -m sentinel …
 ```
 
 Copy ClickHouse **Connect → Python** settings into `clickhouse.local.json` (gitignored):
@@ -50,10 +50,10 @@ GROUP BY dataset_id, scenario_id;
 See README sections “Mistral and Langfuse on AWS” and “Timestral forecasts on EC2”.
 
 ```sh
-python -m pip install -r requirements-services.txt
-python -m infra.configure_services --region eu-west-3 --profile PROFILE
-python infra/run_dataset.py --job services --region eu-west-3 --profile PROFILE
-python infra/run_dataset.py --job forecast --dataset ID --scenario ID \
+uv sync --extra services
+uv run python -m infra.configure_services --region eu-west-3 --profile PROFILE
+uv run python infra/run_dataset.py --job services --region eu-west-3 --profile PROFILE
+uv run python infra/run_dataset.py --job forecast --dataset ID --scenario ID \
   --cutoff 2026-10-13T11:15:00+00:00 --lookback 120 --region eu-west-3 --profile PROFILE
 ```
 
