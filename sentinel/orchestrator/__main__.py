@@ -16,7 +16,7 @@ from langfuse import propagate_attributes
 
 from .config import MISTRAL_MODEL, clickhouse
 from .graph import build_graph
-from .tools import RunContext, SerialClient
+from .tools import RunContext, SerialClient, ensure_agent_outputs
 from .tracing import CostTrackingHandler, langfuse
 
 # Current published replay (Faraz's bundle) and its held-out digital-twin scenario.
@@ -26,6 +26,7 @@ SCENARIO = "scenario_c4945cac996f2b02a7784d37c855227c"
 
 def run(cutoff, dataset=DATASET, scenario=SCENARIO, lookback=120):
     db, lf = SerialClient(clickhouse()), langfuse()
+    ensure_agent_outputs(db)
     if not lf.auth_check():
         raise SystemExit("Langfuse authentication failed: check LANGFUSE_* in .env")
     run_id = "run_" + uuid.uuid4().hex[:12]
@@ -70,7 +71,11 @@ def run(cutoff, dataset=DATASET, scenario=SCENARIO, lookback=120):
 
 
 def approve(run_id, decision, reason):
+    if decision not in ("approve", "reject"):
+        raise ValueError("decision must be approve or reject")
+    status_value = {"approve": "approved", "reject": "rejected"}[decision]
     db, lf = clickhouse(), langfuse()
+    ensure_agent_outputs(db)
     rows = db.query("SELECT trace_id, status, payload FROM sentinel.agent_outputs WHERE run_id = {id:String} "
                     "AND kind = 'prescription' ORDER BY created_at DESC LIMIT 1", parameters={"id": run_id}).result_rows
     if not rows:
@@ -80,12 +85,12 @@ def approve(run_id, decision, reason):
         raise SystemExit(f"{run_id} is '{status}', not awaiting approval")
     result = {"decision": decision, "reason": reason, "applied_to": "digital twin only",
               "prescription": json.loads(payload)}
-    db.insert("sentinel.agent_outputs", [[run_id, trace_id, "human", "approval", decision + "d", json.dumps(result)]],
+    db.insert("sentinel.agent_outputs", [[run_id, trace_id, "human", "approval", status_value, json.dumps(result)]],
               column_names=["run_id", "trace_id", "agent", "kind", "status", "payload"])
-    lf.create_score(name="human_approval", value=decision + "d", trace_id=trace_id, data_type="CATEGORICAL",
+    lf.create_score(name="human_approval", value=status_value, trace_id=trace_id, data_type="CATEGORICAL",
                     comment=reason)
     lf.flush()
-    return {"run_id": run_id, "status": decision + "d", "trace_id": trace_id}
+    return {"run_id": run_id, "status": status_value, "trace_id": trace_id}
 
 
 def main():

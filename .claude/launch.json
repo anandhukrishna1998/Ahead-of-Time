@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "sentinel-live",
+      "runtimeExecutable": ".venv/bin/python",
+      "runtimeArgs": [
+        "-m",
+        "sentinel.live",
+        "--port",
+        "8001",
+        "--surge"
+      ],
+      "port": 8001
+    }
+  ]
+}

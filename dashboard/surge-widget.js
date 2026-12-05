@@ -294,6 +294,7 @@
     if (!latest || !latest.series[bigSeries]) return;
     const o = latest.outlook.series[bigSeries];
     const {all, off, threshold} = points(), n = all.length, s = {threshold};
+    if (!n) return;
     big.querySelectorAll("[data-past]").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.past === bigPast)));
     big.querySelectorAll("[data-ahead]").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.ahead === bigAhead)));
     const every = n <= 60 ? 6 : n <= 120 ? 12 : 24;
@@ -302,8 +303,9 @@
     const tick = [1, 2, 2.5, 5, 10].map(k => k * step).find(k => top / k <= 5) || step * 10;
     const max = Math.ceil(top / tick) * tick;
     const x = i => M.l + (BW - M.l - M.r) * i / Math.max(1, n - 1), y = v => BH - M.b - (BH - M.t - M.b) * v / max;
+    const fc = all.slice(off);
     bigIdx = bigTime ? all.findIndex(p => p.t === bigTime) : -1;
-    if (bigIdx < 0) bigIdx = off + all.slice(off).reduce((best, p, i, a) => p.q90 > a[best].q90 ? i : best, 0);  // forecast peak
+    if (bigIdx < 0) bigIdx = fc.length ? off + fc.reduce((best, p, i, a) => p.q90 > a[best].q90 ? i : best, 0) : Math.max(0, n - 1);  // forecast peak
     bigTime = all[bigIdx].t;
     let grid = "";
     for (let v = 0; v <= max + 1e-9; v += tick) {
@@ -315,7 +317,6 @@
       const label = h === 0 ? d.toLocaleDateString("en-GB", {weekday: "short", day: "2-digit", timeZone: "UTC"}) : hhmm(p.t);
       grid += `<line x1="${x(i)}" x2="${x(i)}" y1="${BH - M.b}" y2="${BH - M.b + 5}" class="g"/><text x="${x(i)}" y="${BH - M.b + 19}" text-anchor="middle">${label}</text>`;
     });
-    const fc = all.slice(off);
     const band = fc.map((p, i) => `${x(off + i)},${y(p.q90)}`).concat(fc.map((p, i) => `${x(off + i)},${y(p.q10)}`).reverse()).join(" ");
     const med = fc.map((p, i) => `${x(off + i)},${y(p.q50)}`).join(" ");
     const obs = all.slice(0, off).map((p, i) => p.v == null ? "" : `${i && all[i - 1].v != null ? "L" : "M"}${x(i)},${y(p.v)}`).join(" ");

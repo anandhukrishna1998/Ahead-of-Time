@@ -12,7 +12,7 @@ from langchain_core.tools import tool
 
 from .. import local_timestral
 from ..forecast import run as run_forecast
-from ..storage import features
+from ..storage import SQL_DIR, features
 from ..timestral_contract import HORIZONS, MODEL
 
 # Escalation policy (heuristics, not calibrated probabilities). Fixed before evaluation.
@@ -44,8 +44,17 @@ class SerialClient:
         with self._lock:
             return self._client.insert(*args, **kwargs)
 
+    def command(self, *args, **kwargs):
+        with self._lock:
+            return self._client.command(*args, **kwargs)
+
     def __getattr__(self, name):
         return getattr(self._client, name)
+
+
+def ensure_agent_outputs(db):
+    """Ensure the agent_outputs table exists before reading or writing agent runs."""
+    db.command((SQL_DIR / "agent_outputs.sql").read_text().strip().rstrip(";"))
 
 
 @dataclass

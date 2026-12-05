@@ -213,7 +213,7 @@ class Stream:
                 step = int((target - origin) / HOUR)
                 if 0 <= step < FORECAST_H:
                     q10, q50, q90 = self.forecasts[origin][series][step]
-                    out.append({"made_at": origin.strftime("%a %d %H:00"), "hours_ahead": step,
+                    out.append({"made_at": origin.strftime("%a %d %H:00"), "hours_ahead": step + 1,
                                 "q10": q10, "q50": q50, "q90": q90})
         return out
 

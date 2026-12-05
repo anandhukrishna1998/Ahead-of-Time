@@ -30,6 +30,9 @@ class SurgeService:
 
     def ask(self, text):
         text = str(text or "").strip()
+        for mention in ("@forecaster", "@analyst", "@impact_analyst"):
+            if text.lower().startswith(mention) and not text[len(mention):].strip():
+                raise ValueError("Include a question after the agent mention.")
         if not text or len(text) > MAX_QUESTION:
             raise ValueError(f"Ask a question of 1 to {MAX_QUESTION} characters.")
         if len(self.agents.queue) >= MAX_QUEUE:

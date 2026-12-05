@@ -24,7 +24,7 @@ from langfuse import propagate_attributes
 
 from ..orchestrator.config import MISTRAL_MODEL, clickhouse
 from ..orchestrator.graph import answer_text, chat
-from ..orchestrator.tools import SerialClient
+from ..orchestrator.tools import SerialClient, ensure_agent_outputs
 from ..orchestrator.tracing import CostTrackingHandler, langfuse
 from .data import SERIES, next_alert
 
@@ -107,6 +107,7 @@ class SurgeAgents:
     def __init__(self, stream, bus):
         self.stream, self.bus = stream, bus
         self.db = SerialClient(clickhouse())
+        ensure_agent_outputs(self.db)
         self.lf = langfuse()
         self.history = self._surge_history()
         self.memory = deque(maxlen=8)
@@ -288,6 +289,7 @@ class SurgeAgents:
                 "forecast_id": outlook["forecast_id"], "status": status, "problems": problems,
                 "trace_id": self.trace_id, "created_at": now(),
                 "what": ACTIONS.get(action, {}).get("what", "")}
+        self._record("orchestrator", "prescription", status, item)
         self.bus.emit("agent_message", "validator", "Passed: every number matches the live forecast" if not problems
                       else "Rejected: " + "; ".join(problems), to="orchestrator", passed=not problems)
         if status == "awaiting_approval":
@@ -295,7 +297,6 @@ class SurgeAgents:
                 self.bus.prescriptions.insert(0, item)
             self.bus.emit("agent_message", "approval_gate",
                           f"Waiting for your approval: {action} for {series}", to="operator", prescription=item["id"])
-        self._record("orchestrator", "prescription", status, item)
         return json.dumps({"status": status, "problems": problems, "prescription_id": item["id"]})
 
     # ------------------------------------------------------------------ conversations
@@ -342,6 +343,7 @@ class SurgeAgents:
                                ("@impact_analyst", "impact_analyst")):
             if text.lower().startswith(mention):
                 target, text = agent, text[len(mention):].strip()
+                break
         if kind == "chat":
             self.bus.emit("user_message", "operator", text, to=target)
         self.bus.set_busy(AGENTS[target][0])
@@ -354,8 +356,8 @@ class SurgeAgents:
                                                       input={"message": text, "to": target}) as root:
                 self.trace_id = self.lf.get_current_trace_id()
                 config = {"callbacks": [handler], "run_name": target}
+                self.bus.status(target, "active")
                 if target == "orchestrator":
-                    self.bus.status("orchestrator", "active")
                     context = "\n".join(f"{who}: {msg}" for who, msg in self.memory)
                     prompt = (f"Simulated time: {self.stream.clock:%a %d %b %H:%M} UTC. Latest forecast made at "
                               f"{origin:%a %d %H:00}.\nEarlier conversation:\n{context or '(none)'}\n\n"

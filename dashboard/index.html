@@ -17,11 +17,8 @@
   <svg class="icon-sprite" width="0" height="0" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg"><defs>
     <symbol id="i-panel" viewBox="0 0 24 24"><path d="M4 4v16m15-8H8m5-5-5 5 5 5"/></symbol>
     <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
-    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
-    <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3h12l3 3v15H4V3Zm2 0v6h9V3M8 21v-7h8v7"/></symbol>
     <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v17h18M6 15l4-7 5 4 5-7"/><circle cx="10" cy="8" r="1.5"/><circle cx="15" cy="12" r="1.5"/></symbol>
     <symbol id="i-map" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/><path d="M12 7.5v4M5 16v-4h14v4"/></symbol>
-    <symbol id="i-dashboard" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
     <symbol id="i-forecast" viewBox="0 0 24 24"><path d="M3 18h18M3 15l5-7 4 4m1-1 2-2m2-2 3-3"/></symbol>
     <symbol id="i-surge" viewBox="0 0 24 24"><path d="M3 20h18M4 16l4-4 3 3 6-8 3 3"/><path d="M17 4h3v3"/></symbol>
     <symbol id="i-review" viewBox="0 0 24 24"><path d="M6 3h12v18H5V3Zm3 9 2 2 4-5M9 17h6"/></symbol>
@@ -34,14 +31,11 @@
     </div>
     <nav id="sidebar-nav" class="side-nav" aria-label="Main navigation">
       <a class="nav-link" href="#predictions" title="Predictions" aria-current="page"><svg class="nav-icon" aria-hidden="true"><use href="#i-forecast"/></svg><span class="nav-label">Predictions</span></a>
-      <a class="nav-link" href="#activity" title="Event Search"><svg class="nav-icon" aria-hidden="true"><use href="#i-search"/></svg><span class="nav-label">Event Search</span></a>
-      <details class="saved-searches"><summary class="nav-link" title="Saved Searches"><svg class="nav-icon" aria-hidden="true"><use href="#i-save"/></svg><span class="nav-label">Saved Searches</span></summary><div id="saved-list" class="saved-list"></div></details>
       <a class="nav-link" href="#explorer" title="Chart Explorer"><svg class="nav-icon" aria-hidden="true"><use href="#i-chart"/></svg><span class="nav-label">Chart Explorer</span></a>
       <a class="nav-link" href="#agents" title="Agent Map"><svg class="nav-icon" aria-hidden="true"><use href="#i-map"/></svg><span class="nav-label">Agent Map</span></a>
       <a class="nav-link" href="#forecast" title="Forecasts"><svg class="nav-icon" aria-hidden="true"><use href="#i-forecast"/></svg><span class="nav-label">Forecasts</span></a>
       <a class="nav-link" href="#surge" title="Surge Forecast"><svg class="nav-icon" aria-hidden="true"><use href="#i-surge"/></svg><span class="nav-label">Surge Forecast</span></a>
       <a class="nav-link" href="#review" title="Review Queue"><svg class="nav-icon" aria-hidden="true"><use href="#i-review"/></svg><span class="nav-label">Review Queue</span></a>
-      <a class="nav-link" href="#overview" title="Overview"><svg class="nav-icon" aria-hidden="true"><use href="#i-dashboard"/></svg><span class="nav-label">Overview</span></a>
     </nav>
     <div class="sidebar-bottom"><div class="workspace-identity"><strong aria-hidden="true">S</strong><span id="workspace-name">Sentinel workspace</span></div></div>
   </aside>
@@ -89,17 +83,6 @@
       </section>
     </section>
     <section id="explorer" class="view" aria-label="Chart Explorer" hidden><div id="chart-explorer"></div></section>
-    <section id="overview" class="view" aria-labelledby="overview-title" hidden>
-    <div class="view-heading"><h1 id="overview-title">Overview</h1><p id="run-source">Connecting to the agent runtime…</p></div>
-    <div class="metrics" aria-label="Runtime metrics">
-      <div><span class="metric-label">Active agents</span><strong id="active-count">—</strong></div>
-      <div><span class="metric-label">Latest event</span><strong id="event-count">—</strong></div>
-      <div><span class="metric-label">Observed workloads</span><strong id="workload-count">—</strong></div>
-      <div><span class="metric-label">Review decision</span><strong class="metric-word" id="review-status">—</strong></div>
-    </div>
-    <div class="panel"><div class="panel-head"><h2>Latest workload measurements</h2></div>
-      <div class="table-wrap workload-table"><table><thead><tr><th>Workload</th><th>Minute · UTC</th><th>Tool calls</th><th>Review items</th><th>Audit coverage</th></tr></thead><tbody id="workload-rows"></tbody></table></div></div>
-    </section>
 
     <section class="view" id="agents" aria-labelledby="map-title" hidden>
       <div class="view-heading"><h1 id="map-title">Agent Map</h1></div>
@@ -130,17 +113,13 @@
         <div id="agent-map" class="agent-map"><p class="dark-empty">Waiting for the first agent.</p></div>
         <p id="graph-selection" class="graph-selection" hidden></p>
       </section>
-      <div id="agent-stream-slot"></div>
-      </div>
-    </section>
-    <section id="activity" class="view" aria-labelledby="search-title" hidden>
-      <div class="view-heading"><h1 id="search-title">Event Search</h1></div>
-      <div id="activity-slot"><section id="activity-panel" class="panel activity" aria-labelledby="activity-title">
+      <div id="agent-stream-slot"><section id="activity-panel" class="panel activity" aria-labelledby="activity-title">
         <div class="panel-head"><div><h2 id="activity-title">Activity stream</h2><p id="stream-scope">Events from the running agents</p></div>
           <button type="button" class="quiet" id="pause-feed" aria-pressed="false">Pause</button></div>
-        <div class="stream-tools"><input type="search" id="event-query" placeholder="Search events, agents, workloads…" aria-label="Search recent events"><select id="event-filter" aria-label="Event type"><option value="all">All events</option><option value="coordination">Coordination</option><option value="results">Task results</option><option value="heartbeat">Heartbeats</option></select><button type="button" id="save-search" class="quiet" disabled>Save search</button><button type="button" class="clear" id="clear-agent" hidden>Clear agent filter</button></div>
+        <div class="stream-tools"><input type="search" id="event-query" placeholder="Search events, agents, workloads…" aria-label="Search recent events"><select id="event-filter" aria-label="Event type"><option value="all">All events</option><option value="coordination">Coordination</option><option value="results">Task results</option><option value="heartbeat">Heartbeats</option></select><button type="button" class="clear" id="clear-agent" hidden>Clear agent filter</button></div>
         <ol class="events" id="events"><li class="empty">Waiting for events.</li></ol>
       </section></div>
+      </div>
     </section>
 
     <section class="view panel forecast" id="forecast" aria-labelledby="forecast-title" hidden>

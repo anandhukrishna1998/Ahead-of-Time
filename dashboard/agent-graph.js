@@ -6,7 +6,7 @@
     coordinator: "#faff69", analyst: "#6399ff", verifier: "#c99aff", worker: "#c2c2b9",
     assignment: "#faff69", message: "#6399ff",
   };
-  const ended = new Set(["stopped", "completed", "done", "failed", "error", "finished", "offline"]);
+  const ended = new Set(["stopped", "completed", "done", "failed", "error", "finished", "offline", "idle"]);
   const active = a => !ended.has(String(a.status).toLowerCase());
   const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
   const slots = [

@@ -13,13 +13,15 @@ def python(*args):
 if __name__ == "__main__":
     job = os.environ["SENTINEL_JOB"]
     if job == "services":
-        python("-m", "pip", "install", "--no-cache-dir", "-r", "requirements.txt", "-r", "requirements-services.txt")
+        python("-m", "pip", "install", "--no-cache-dir",
+               "clickhouse-connect==1.14.0", "langchain-mistralai>=1.2.0", "langchain-core>=0.3.0",
+               "langfuse>=5.3.0", "pydantic>=2.7.0", "-r", "requirements-services.txt")
         python("-m", "sentinel.integrations")
     elif job == "forecast":
-        python("-m", "pip", "install", "--no-cache-dir", "-r", "requirements.txt")
+        python("-m", "pip", "install", "--no-cache-dir", "clickhouse-connect==1.14.0")
         python("-m", "sentinel.forecast")
     elif job == "dataset":
-        python("-m", "pip", "install", "--no-cache-dir", "-r", "requirements.txt", "chdb==4.5.1")
+        python("-m", "pip", "install", "--no-cache-dir", "clickhouse-connect==1.14.0", "pyarrow==24.0.0", "chdb==4.5.1")
         python("-m", "unittest", "tests.test_data")
         python("-m", "sentinel", "prepare")
         python("-m", "tests.verify_bundle")

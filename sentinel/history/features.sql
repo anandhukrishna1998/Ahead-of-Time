@@ -73,20 +73,3 @@ FROM grid AS g
 LEFT JOIN sess  AS s ON s.series_id = g.series_id AND s.ts = g.ts
 LEFT JOIN calls AS c ON c.series_id = g.series_id AND c.ts = g.ts
 SETTINGS join_use_nulls = 0;
-
--- Compatibility views in sentinel for code on feature/sentinel-mvp, which still reads these names.
--- They hold no data; drop them once that code reads agentlogs.* directly.
-CREATE DATABASE IF NOT EXISTS sentinel;
-
-CREATE OR REPLACE VIEW sentinel.sessions_hourly AS
-SELECT series_id, ts AS bucket, sessions, failed, cancelled, timed_out, rate_limited, quota_exhausted,
-       incidents, failure_rate, premium_requests, avg_duration_s
-FROM agentlogs.forecast_input;
-
-CREATE OR REPLACE VIEW sentinel.sessions_hourly_split AS
-SELECT series_id, ts AS bucket, split, sessions, failed, cancelled, timed_out, rate_limited, quota_exhausted,
-       incidents, failure_rate, premium_requests, avg_duration_s
-FROM agentlogs.forecast_input;
-
-CREATE OR REPLACE VIEW sentinel.agentlogs_tool_calls AS
-SELECT * FROM agentlogs.tool_calls;
