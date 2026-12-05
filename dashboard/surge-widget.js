@@ -12,7 +12,7 @@
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
   const hhmm = iso => new Date(iso).toISOString().slice(11, 16);
   const when = iso => new Date(iso).toLocaleDateString("en-GB", {weekday: "short", day: "2-digit", timeZone: "UTC"}) + " " + hhmm(iso);
-  let timer = 0, lastRun = "", polling = false, latest = null, chatAvailable = false;
+  let timer = 0, lastRun = "", polling = false, latest = null, chatAvailable = false, canDecide = true;
 
   root.innerHTML = `
     <div class="view-heading"><h1 id="surge-title">Surge Forecast</h1><p id="sw-status">Next 24 hours of agent sessions, forecast by Timestral.</p></div>
@@ -105,11 +105,12 @@
 
   function render(d) {
     latest = d;
+    if (big.open) drawBig();
     renderDemand(d);
     $("sw-offline").hidden = true; $("sw-body").hidden = false;
     if (d.run_id !== lastRun) { lastRun = d.run_id; $("sw-feed").innerHTML = ""; }
     chatAvailable = d.capabilities?.chat !== false;
-    const canDecide = d.capabilities?.decisions !== false;
+    canDecide = d.capabilities?.decisions !== false;
     $("sw-rx-chat").hidden = !chatAvailable;
     $("sw-prescription-mode").textContent = canDecide ? "Agent proposals require operator approval." : "This session serves forecasts only.";
     const busy = d.busy ? d.busy.split(" · ")[0] + " is working…" : "";
@@ -119,27 +120,19 @@
     $("sw-cards").innerHTML = Object.entries(d.outlook.series).map(([id, o]) => {
       const state = o.surge_expected ? "surge" : o.surge_possible ? "possible" : "normal";
       return `<article class="panel sw-card ${state}">
-        <div class="sw-card-head"><h2>${esc(LABEL[id] || id)}</h2><span class="sw-badge ${state}">${STATE[state]}</span></div>
+        <div class="sw-card-head"><h2>${esc(LABEL[id] || id)}</h2><span class="sw-badge ${state}">${STATE[state]}</span>
+          <button type="button" class="icon-button sw-expand" data-expand="${esc(id)}" aria-label="Expand the ${esc(LABEL[id] || id)} chart" title="Expand">⤢</button></div>
         ${spark(d.series[id])}
         <p class="sw-note">Peak ${esc(o.peak_hour)} · q90 <b>${esc(o.peak_q10_q50_q90[2])}</b> / threshold ${esc(o.surge_threshold)}</p>
       </article>`;
     }).join("");
 
     const box = $("sw-feed"), atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
-    box.innerHTML = d.events.map(e => {
-      const kind = e.type === "alert" ? "alert" : e.type === "user_message" ? "user" : e.final ? "final" : "handoff";
-      const text = kind === "handoff" ? e.text.split("\n")[0].slice(0, 140) : e.text;
-      const who = esc(NAMES[e.agent_id] || e.agent_id) + (kind === "handoff" && e.to ? " → " + esc(NAMES[e.to] || e.to) : "");
-      return `<li class="sw-ev ${kind}"><span class="sw-who">${who} <time>${hhmm(e.ts)}</time></span><span class="sw-text">${esc(text).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")}</span></li>`;
-    }).join("") || (chatAvailable ? `<li class="dark-empty">Ask a question, or wait for an automatic surge alert.</li>` : "");
+    box.innerHTML = conversation(d) || (chatAvailable ? `<li class="dark-empty">Ask a question, or wait for an automatic surge alert.</li>` : "");
     if (atBottom) box.scrollTop = box.scrollHeight;
 
-    $("sw-rx").innerHTML = d.prescriptions.map(p => `<li class="sw-rx-item">
-      <span class="sw-state ${esc(p.status)}">${esc(p.status.replace(/_/g, " "))}</span>
-      <h3>${esc(p.action.replace(/_/g, " "))} · ${esc(LABEL[p.series] || p.series)}</h3>
-      <p>Peak ${esc(p.peak_hour)} · q50 ${esc(p.peak_q50)} · q90 ${esc(p.peak_q90)}</p>
-      ${p.status === "awaiting_approval" && canDecide ? `<div class="sw-actions"><button class="primary" data-id="${esc(p.id)}" data-d="approve">Approve</button><button class="quiet" data-id="${esc(p.id)}" data-d="reject">Reject</button></div>` : ""}
-    </li>`).join("") || `<li class="dark-empty">No prescriptions.</li>`;
+    $("sw-rx").innerHTML = d.prescriptions.slice(0, 4).map(p => `<li class="sw-rx-item">${recommendation(p)}</li>`).join("")
+      || `<li class="dark-empty">No prescriptions.</li>`;
   }
 
   function showUnavailable(data) {
@@ -155,6 +148,164 @@
     $("sw-chat-status").textContent = "Agent risk lookup available · Surge chat is offline";
     $("sw-feed").replaceChildren();
   }
+
+  // ---- chat: one turn per question or alert; agent work folds into a dropdown, the answer and the
+  //      recommendation are shown on their own.
+  const openSteps = new Set();
+  const pretty = a => a.replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
+
+  function recommendation(p) {
+    const waiting = p.status === "awaiting_approval" && canDecide;
+    return `<div class="sw-rec-head"><span class="sw-rec-label">Recommendation</span><span class="sw-state ${esc(p.status)}">${esc(p.status.replace(/_/g, " "))}</span></div>
+      <h3>${esc(pretty(p.action))}</h3>
+      <p class="sw-rec-meta">${esc(LABEL[p.series] || p.series)} · peak ${esc(p.peak_hour)}</p>
+      <dl class="sw-rec-nums"><div><dt>q50</dt><dd>${esc(p.peak_q50)}</dd></div><div><dt>q90</dt><dd>${esc(p.peak_q90)}</dd></div></dl>
+      ${waiting ? `<div class="sw-actions"><button class="primary" data-id="${esc(p.id)}" data-d="approve">Approve</button><button class="quiet" data-id="${esc(p.id)}" data-d="reject">Reject</button></div>` : ""}`;
+  }
+
+  function markdown(text) {  // small, escape-first renderer: paragraphs, lists, headings, bold, code
+    const inline = t => esc(t).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/`([^`]+)`/g, "<code>$1</code>");
+    let html = "", list = "";
+    const close = () => { if (list) { html += `</${list}>`; list = ""; } };
+    for (const raw of text.split("\n")) {
+      const line = raw.trim();
+      if (/^\|.*\|$/.test(line)) {  // markdown table row; the |---| separator row is skipped
+        if (/^\|[\s:|-]+\|$/.test(line)) continue;
+        if (list !== "table") { close(); html += "<table>"; list = "table"; }
+        html += "<tr>" + line.slice(1, -1).split("|").map(c => `<td>${inline(c.trim())}</td>`).join("") + "</tr>";
+        continue;
+      }
+      const bullet = line.match(/^[-*•]\s+(.*)/), num = line.match(/^\d+[.)]\s+(.*)/), head = line.match(/^#{1,4}\s+(.*)/);
+      if (bullet || num) {
+        const kind = bullet ? "ul" : "ol";
+        if (list !== kind) { close(); html += `<${kind}>`; list = kind; }
+        html += `<li>${inline((bullet || num)[1])}</li>`;
+      } else {
+        close();
+        if (head) html += `<h4>${inline(head[1])}</h4>`;
+        else if (line && !/^-{3,}$/.test(line)) html += `<p>${inline(line)}</p>`;
+      }
+    }
+    close();
+    return html;
+  }
+
+  function conversation(d) {
+    const turns = [];
+    let cur = null;
+    for (const e of d.events) {
+      if (e.type === "user_message" && e.to === "approval_gate") { cur = {note: e, steps: []}; turns.push(cur); continue; }
+      if (e.type === "user_message" || e.type === "alert") { cur = {start: e, steps: []}; turns.push(cur); continue; }
+      if (!cur) { cur = {steps: []}; turns.push(cur); }
+      if (e.final) cur.answer = e;
+      else { cur.steps.push(e); if (e.prescription) cur.rx = e.prescription; }
+    }
+    const rx = Object.fromEntries(d.prescriptions.map(p => [p.id, p]));
+    return turns.map((t, i) => {
+      if (t.note) return `<li class="sw-note-line">${esc(t.note.text)} · ${hhmm(t.note.ts)}</li>`;
+      const key = t.start ? t.start.ts : "t" + i;
+      const working = !t.answer && i === turns.length - 1 && d.busy;
+      const head = !t.start ? "" : t.start.type === "alert"
+        ? `<div class="sw-alert"><span class="sw-alert-label">Surge alert</span>${esc(t.start.text.replace(/^Surge alert:\s*/, ""))}</div>`
+        : `<div class="sw-q"><p>${esc(t.start.text)}</p><time>${hhmm(t.start.ts)}</time></div>`;
+      const steps = t.steps.length || working ? `<details class="sw-steps" data-key="${esc(key)}"${openSteps.has(key) ? " open" : ""}>
+          <summary>${working ? `<span class="sw-dot"></span>${esc(d.busy.split(" · ")[0])} is working` : "Agent work"} · ${t.steps.length} step${t.steps.length === 1 ? "" : "s"}</summary>
+          <ol>${t.steps.map(e => `<li><b>${esc(NAMES[e.agent_id] || e.agent_id)}</b>${e.to ? ` → ${esc(NAMES[e.to] || e.to)}` : ""}<span>${esc(e.text.replace(/\*\*|`/g, "").split("\n")[0].slice(0, 160))}</span></li>`).join("")}</ol>
+        </details>` : "";
+      const answer = t.answer ? `<div class="sw-answer"><div class="sw-answer-who">${esc(NAMES[t.answer.agent_id] || t.answer.agent_id)} <time>${hhmm(t.answer.ts)}</time></div>${markdown(t.answer.text)}</div>` : "";
+      const card = t.rx && rx[t.rx] ? `<div class="sw-rec">${recommendation(rx[t.rx])}</div>` : "";
+      return `<li class="sw-turn">${head}${steps}${answer}${card}</li>`;
+    }).join("");
+  }
+
+  // ---- expanded chart: axes, threshold, the forecast band, and a readout for any hour (mouse or arrow keys)
+  const big = document.createElement("dialog");
+  big.className = "sw-big";
+  big.setAttribute("aria-labelledby", "sw-big-title");
+  big.innerHTML = `
+    <div class="sw-big-head"><div><h2 id="sw-big-title"></h2><p id="sw-big-sub"></p></div>
+      <button type="button" class="icon-button" id="sw-big-close" aria-label="Close chart">✕</button></div>
+    <div id="sw-big-readout" class="sw-big-readout" aria-live="polite"></div>
+    <div id="sw-big-chart" class="sw-big-chart" tabindex="0" aria-label="Hourly sessions chart. Use the left and right arrow keys to move between hours."></div>
+    <div class="sw-big-legend"><span class="obs">Observed</span><span class="med">Forecast median (q50)</span><span class="band">Range q10–q90</span><span class="thr">Surge threshold</span></div>`;
+  document.body.append(big);
+  let bigSeries = "", bigIdx = null, bigTime = null;  // the cursor sticks to an hour, not a position
+  const BW = 960, BH = 380, M = {l: 46, r: 18, t: 18, b: 34};
+
+  function points(s) {
+    const past = s.past.map(p => ({t: p[0], v: p[1]}));
+    const fc = s.forecast.map(f => ({t: f[0], q10: f[1], q50: f[2], q90: f[3], fc: true}));
+    return {all: past.concat(fc), off: past.length};
+  }
+
+  function drawBig() {
+    if (!latest || !latest.series[bigSeries]) return;
+    const s = latest.series[bigSeries], o = latest.outlook.series[bigSeries];
+    const {all, off} = points(s), n = all.length;
+    const top = Math.max(s.threshold, ...all.map(p => p.fc ? p.q90 : p.v ?? 0)) * 1.1 || 1;
+    const step = Math.pow(10, Math.floor(Math.log10(top / 4)));
+    const tick = [1, 2, 2.5, 5, 10].map(k => k * step).find(k => top / k <= 5) || step * 10;
+    const max = Math.ceil(top / tick) * tick;
+    const x = i => M.l + (BW - M.l - M.r) * i / Math.max(1, n - 1), y = v => BH - M.b - (BH - M.t - M.b) * v / max;
+    bigIdx = bigTime ? all.findIndex(p => p.t === bigTime) : -1;
+    if (bigIdx < 0) bigIdx = off + all.slice(off).reduce((best, p, i, a) => p.q90 > a[best].q90 ? i : best, 0);  // forecast peak
+    bigTime = all[bigIdx].t;
+    let grid = "";
+    for (let v = 0; v <= max + 1e-9; v += tick) {
+      grid += `<line x1="${M.l}" x2="${BW - M.r}" y1="${y(v)}" y2="${y(v)}" class="g"/><text x="${M.l - 8}" y="${y(v) + 4}" text-anchor="end">${+v.toFixed(1)}</text>`;
+    }
+    all.forEach((p, i) => {
+      const d = new Date(p.t), h = d.getUTCHours();
+      if (h % 6) return;
+      const label = h === 0 ? d.toLocaleDateString("en-GB", {weekday: "short", day: "2-digit", timeZone: "UTC"}) : hhmm(p.t);
+      grid += `<line x1="${x(i)}" x2="${x(i)}" y1="${BH - M.b}" y2="${BH - M.b + 5}" class="g"/><text x="${x(i)}" y="${BH - M.b + 19}" text-anchor="middle">${label}</text>`;
+    });
+    const fc = all.slice(off);
+    const band = fc.map((p, i) => `${x(off + i)},${y(p.q90)}`).concat(fc.map((p, i) => `${x(off + i)},${y(p.q10)}`).reverse()).join(" ");
+    const med = fc.map((p, i) => `${x(off + i)},${y(p.q50)}`).join(" ");
+    const obs = all.slice(0, off).map((p, i) => p.v == null ? "" : `${i && all[i - 1].v != null ? "L" : "M"}${x(i)},${y(p.v)}`).join(" ");
+    const h = all[bigIdx];
+    const dots = h.fc
+      ? `<circle cx="${x(bigIdx)}" cy="${y(h.q90)}" r="3.5" class="dq"/><circle cx="${x(bigIdx)}" cy="${y(h.q50)}" r="4.5" class="dm"/><circle cx="${x(bigIdx)}" cy="${y(h.q10)}" r="3.5" class="dq"/>`
+      : h.v == null ? "" : `<circle cx="${x(bigIdx)}" cy="${y(h.v)}" r="4.5" class="do"/>`;
+    $("sw-big-chart").innerHTML = `<svg viewBox="0 0 ${BW} ${BH}" aria-hidden="true">${grid}
+      <rect x="${x(off)}" y="${M.t}" width="${BW - M.r - x(off)}" height="${BH - M.t - M.b}" class="fz"/>
+      <text x="${x(off) + 6}" y="${M.t + 12}" class="lbl">Forecast →</text>
+      <polygon points="${band}" class="band"/><polyline points="${med}" class="med"/><path d="${obs}" class="obs"/>
+      <line x1="${M.l}" x2="${BW - M.r}" y1="${y(s.threshold)}" y2="${y(s.threshold)}" class="thr"/>
+      <text x="${BW - M.r - 4}" y="${y(s.threshold) - 6}" text-anchor="end" class="thr-l">threshold ${esc(s.threshold)}</text>
+      <line x1="${x(bigIdx)}" x2="${x(bigIdx)}" y1="${M.t}" y2="${BH - M.b}" class="cur"/>${dots}</svg>`;
+    const state = o.surge_expected ? "surge" : o.surge_possible ? "possible" : "normal";
+    $("sw-big-title").innerHTML = `${esc(LABEL[bigSeries] || bigSeries)} <span class="sw-badge ${state}">${STATE[state]}</span>`;
+    $("sw-big-sub").textContent = `Sessions per hour · last ${off} h observed, next ${fc.length} h forecast by Timestral · peak ${o.peak_hour} UTC`;
+    const when2 = `${when(h.t)} UTC`;
+    $("sw-big-readout").innerHTML = h.fc
+      ? `<b>${when2}</b> · forecast <span>q10 <b>${h.q10}</b></span><span>q50 <b>${h.q50}</b></span><span>q90 <b>${h.q90}</b></span>
+         <em class="${h.q50 > s.threshold ? "surge" : h.q90 > s.threshold ? "possible" : ""}">${h.q50 > s.threshold ? "surge expected" : h.q90 > s.threshold ? "surge possible" : "below threshold"}</em>`
+      : `<b>${when2}</b> · observed <b>${h.v ?? "—"}</b> sessions <em class="${h.v > s.threshold ? "surge" : ""}">${h.v > s.threshold ? "above threshold" : "below threshold"}</em>`;
+  }
+
+  function openBig(id) { bigSeries = id; bigTime = null; drawBig(); if (!big.open) big.showModal(); $("sw-big-chart").focus(); }
+  $("sw-cards").addEventListener("click", e => { const b = e.target.closest("[data-expand]"); if (b) openBig(b.dataset.expand); });
+  $("sw-big-close").addEventListener("click", () => big.close());
+  big.addEventListener("click", e => { if (e.target === big) big.close(); });
+  $("sw-big-chart").addEventListener("mousemove", e => {
+    const svg = $("sw-big-chart").querySelector("svg");
+    if (!svg || !latest) return;
+    const r = svg.getBoundingClientRect(), n = points(latest.series[bigSeries]).all.length;
+    const vx = (e.clientX - r.left) * BW / r.width;
+    const i = Math.round((vx - M.l) / (BW - M.l - M.r) * (n - 1));
+    const next = Math.max(0, Math.min(n - 1, i));
+    if (next !== bigIdx) { bigTime = points(latest.series[bigSeries]).all[next].t; drawBig(); }
+  });
+  $("sw-big-chart").addEventListener("keydown", e => {
+    if (!latest || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const n = points(latest.series[bigSeries]).all.length;
+    const next = e.key === "Home" ? 0 : e.key === "End" ? n - 1 : Math.max(0, Math.min(n - 1, bigIdx + (e.key === "ArrowLeft" ? -1 : 1)));
+    bigTime = points(latest.series[bigSeries]).all[next].t;
+    drawBig();
+  });
 
   async function poll() {
     clearTimeout(timer);
@@ -199,8 +350,12 @@
     if (!chatAvailable) { fail(new Error("Surge chat is unavailable. Select the agent-risk question for the current ranking.")); return; }
     try { await post("/api/surge/chat", {text}); $("sw-q").value = ""; $("sw-error").hidden = true; poll(); } catch (err) { fail(err); }
   });
-  $("sw-rx").addEventListener("click", async e => {
-    const b = e.target.closest("button[data-id]");
+  $("sw-feed").addEventListener("toggle", e => {
+    const k = e.target.dataset?.key;
+    if (k) e.target.open ? openSteps.add(k) : openSteps.delete(k);
+  }, true);
+  document.addEventListener("click", async e => {
+    const b = e.target.closest("#surge-view button[data-id], #sw-chat button[data-id]");
     if (!b) return;
     b.disabled = true;
     try { await post("/api/surge/decisions", {id: b.dataset.id, decision: b.dataset.d}); poll(); } catch (err) { b.disabled = false; fail(err); }
