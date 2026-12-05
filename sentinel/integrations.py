@@ -55,7 +55,7 @@ def run(config):
         tracer.flush()
         names = {"sentinel-model-connection", "mistral-connection-test"}
         for attempt in range(12):
-            page = tracer.api.observations.get_many(trace_id=trace_id, fields="core", limit=20)
+            page = tracer.api.observations.get_many(trace_id=trace_id, fields="basic", limit=20)
             if names.issubset({row.name for row in page.data}):
                 return {"clickhouse": "connected", "model": MODEL, "mistral": status,
                         "langfuse": "trace_verified", "trace_id": trace_id,
